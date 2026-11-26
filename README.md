@@ -36,7 +36,7 @@ so/
 ```
 
 Os testes desta etapa ficam no repositório do processador: `tb_lcd`,
-`tb_hd_map`, `tb_hd_stall`, `tb_menu` e `tb_retorno`. Todos passam no
+`tb_hd_map`, `tb_hd_stall`, `tb_menu` e `tb_trap`. Todos passam no
 Icarus. O `tb_menu` carrega `processador/so.txt`, a imagem de reset, então
 `src/so.txt` e essa imagem precisam ser regenerados depois de qualquer
 mudança em `so.cms`.
@@ -59,7 +59,7 @@ A gestão de processos pesa mais na nota, então a execução e o escalonamento 
 - [x] HD simulado em Verilog (`hd_sim.v`), integrado no top-level
 - [x] Memória de instrução gravável (`inst_mem_rw.v`), integrada no top-level
 - [x] LCD com mensagens fixas (`display_ctx` no endereço 4091)
-- [x] Sem BIOS: o reset busca `so.txt` na IMEM (kernel nas palavras 0–902, NOP em 903–3070 e `J 3071` na palavra 3071; 3072–4095 em zero)
+- [x] Sem BIOS: o reset busca `so.txt` na IMEM (kernel nas palavras 0–1033, NOP em 1034–3070 e `J 3071` na palavra 3071; 3072–4095 em zero)
 - [x] Remontar `hd_image.txt` (catálogo no setor 0, executáveis em trios a partir de `1 + 3×posição`, janelas a partir de `31 + 3×PID`)
 
 ### Fase 1 — Execução individual
@@ -84,22 +84,22 @@ O usuário escolhe N programas e o SO os executa com interrupção por quantum. 
 
 - [x] Salvar em volta de `jal` só os `$t` vivos depois da chamada; o rascunho de `a[i]` não reutiliza um `$t` vivo
 - [x] `input()` e `output()` passam por `$v0`; `mem_write(addr, valor)` no alvo padrão; margem fixa de 128 palavras de pilha no `os-user`
-- [ ] Modo privilegiado: o reset entra privilegiado e o `SW` em 4088 com destino na folha desce para usuário na mesma borda
-- [ ] Traps de usuário: HLT (2), IN (3), OUT (4) e timer (5) gravam a causa em 4089, o PC de retomada em 4088 e levam o PC à palavra 3 do kernel; duas causas nunca chegam no mesmo ciclo
-- [ ] Rotina de trap no kernel, emitida pelo compilador logo depois de `j main`: `_trap` salva o contexto em 1024–1041 antes de qualquer código C-, `_resume` restaura e desce para usuário. Não há supervisor separado em 3840–4095
-- [ ] `dispatch()` substitui `runat`: grava o kernel em 1043–1059 e entra em `_resume`; saem `kret`, `armed` e a escrita do hardware em 1042
-- [ ] Modo usuário só acessa a janela 1536–2303: fora dela a escrita é descartada e a leitura devolve 0, inclusive no MMIO
-- [ ] ctrl em 4090: bit 0 liga o timer na próxima descida, bit 1 recarrega o saldo de 50
-- [ ] Timer de 50 instruções de usuário concluídas, congelado fora do modo usuário; a volta de IN/OUT mantém o saldo e a troca de PID recarrega
+- [x] Modo privilegiado: o reset entra privilegiado e o `SW` em 4088 com destino na folha desce para usuário na mesma borda
+- [x] Traps de usuário: HLT (2), IN (3), OUT (4) e timer (5) gravam a causa em 4089, o PC de retomada em 4088 e levam o PC à palavra 3 do kernel; duas causas nunca chegam no mesmo ciclo
+- [x] Rotina de trap no kernel, emitida pelo compilador logo depois de `j main`: `_trap` salva o contexto em 1024–1041 antes de qualquer código C-, `_resume` restaura e desce para usuário. Não há supervisor separado em 3840–4095
+- [x] `dispatch()` substitui `runat`: grava o kernel em 1043–1059 e entra em `_resume`; saem `kret`, `armed` e a escrita do hardware em 1042
+- [x] Modo usuário só acessa a janela 1536–2303: fora dela a escrita é descartada e a leitura devolve 0, inclusive no MMIO
+- [x] ctrl em 4090: bit 0 liga o timer na próxima descida, bit 1 recarrega o saldo de 50
+- [x] Timer de 50 instruções de usuário concluídas, congelado fora do modo usuário; a volta de IN/OUT mantém o saldo
 - [ ] Desligar o timer quando só há um processo pronto
-- [ ] O HD só copia para a IMEM com base entre 3072 e 3584
+- [x] O HD só copia para a IMEM com base entre 3072 e 3584
 - [ ] Tabela de 10 processos na RAM do kernel: estado, programa, trio de código e contexto de 18 palavras
 - [ ] Copiar o contexto de 1024–1041 para o PCB antes de reutilizar o mailbox
-- [ ] Na troca de PID, o kernel grava a janela de quem sai em `31 + 3×PID` e carrega o código e a janela de quem entra; com a folha vazia (sentinela 15) só carrega
+- [ ] Na troca de PID, o kernel grava a janela de quem sai em `31 + 3×PID`, carrega o código e a janela de quem entra e recarrega o saldo pelo `ctrl`; com a folha vazia (sentinela 15) só carrega
 - [ ] A troca roda inteira em modo privilegiado, com o timer parado; KEY[0] continua sendo reset
-- [ ] IN e OUT de usuário: o kernel executa a operação sobre a posição 1 do contexto (`$v0`) e retoma o mesmo PID sem mexer no disco
+- [x] IN e OUT de usuário: o kernel executa a operação sobre a posição 1 do contexto (`$v0`) e retoma o mesmo PID sem mexer no disco
 - [ ] HLT libera o PID e marca a folha vazia; quem terminou não volta a pronto; com a fila vazia o menu volta, sem despacho
-- [ ] Opção 1 como fila de um processo, com o timer desligado
+- [x] Opção 1 como fila de um processo, com o timer desligado
 - [ ] Opção 2 grava os IDs escolhidos e roda round-robin a partir do PID seguinte
 - [ ] Duas instâncias do mesmo executável compartilham o trio de código e preservam dados e registradores distintos
 
@@ -110,7 +110,7 @@ O usuário escolhe N programas e o SO os executa com interrupção por quantum. 
 
 `processador/so.txt` é a imagem de reset, com 4096 palavras. O Quartus a lê,
 junto com `hd_image.txt`, do diretório do processador (`MISC_FILE` no
-`.qsf`). O kernel compilado ocupa as palavras 0–902. As palavras 903–3070
+`.qsf`). O kernel compilado ocupa as palavras 0–1033. As palavras 1034–3070
 são NOP, a palavra 3071 é `J 3071` e 3072–4095 continuam zero. Não há
 supervisor separado: na fase 2, a rotina de trap fica no início do kernel. Os padrões de síntese são `CPU_DIV` 5000, `BTN_STABLE`
 1000000 e os tempos reais do LCD. O `tb_menu` encurta isso só na simulação.
@@ -149,11 +149,11 @@ KEY[3] avança e KEY[2] recua, com volta, só quando a tela tem mais de um item 
 
 Os nomes, na ordem do índice, são AREA, BUSCA, FAT, FIB, GCD, MEDIA, PRIMO, POT, DIG e SORT. Os dígitos vêm do identificador lido no setor 0: 1 a 10, primeiro LBA `1 + 3×posição`, na mesma ordem.
 
-No `so.cms`, o arranque lê o setor 0 para o buffer 1280 e publica a lista. A primeira opção lista um programa e, no Enter, chama `find_program`. Se a busca falha, ou se a janela do PID 0 ou o trio do programa não devolvem 0, a tela é ERR. No sucesso, mostra RUN com o identificador e PID 0 e chama `runat(3072)`. Não há espera de KEY[1] antes do programa. O `HLT` armado devolve o menu. A segunda pergunta quantos programas e, depois de escolhê-los, mostra ERR, porque a preempção ainda não existe. A terceira avisa que arquivos ficam para a fase 3. O menu não chama `input()` nem `output()`: as duas instruções também esperam KEY[1], e o aperto que solta um `IN` não confirma o menu.
+No `so.cms`, o arranque lê o setor 0 para o buffer 1280 e publica a lista. A primeira opção lista um programa e, no Enter, chama `find_program`. Se a busca falha, ou se a janela do PID 0 ou o trio do programa não devolvem 0, a tela é ERR. No sucesso, `run_one` zera o contexto em 1024–1041, põe o PC em 3072, desliga o timer, mostra RUN com o identificador e PID 0 e chama `dispatch()` em laço. Na causa 3, o kernel faz `input()` e grava o valor na posição de `$v0`; na 4, faz `output()` dessa posição; na 2, marca a folha vazia (15) e volta ao menu. Não há espera de KEY[1] antes do programa. A segunda pergunta quantos programas e, depois de escolhê-los, mostra ERR, porque a preempção ainda não existe. A terceira avisa que arquivos ficam para a fase 3. O menu não chama `input()` nem `output()`: as duas instruções também esperam KEY[1], e o aperto que solta um `IN` não confirma o menu.
 
 O sete segmentos continua sendo a saída de `OUT`. O `tb_menu` executa a área, com dois `IN` e o `OUT` de base×altura/2, volta ao menu com `$gp` 0 e carrega um segundo setor na folha. Os códigos 10, 11, 41, 42, 51, 111, 800 e 900 eram o menu antigo, feito com switches. O menu do LCD não os mostra.
 
-O compilador expõe `lcdshow(modo, id, pid)`, `lcdack()` e `lcdsel()`. `loadHD`, `storeHD` e `loadROM` usam 4092 a 4095 e devolvem 0 quando `hd_status` é done e 1 quando é erro ou idle. 1020 a 1023 não é o disco. `mem_read(addr)` lê uma palavra com o endereço no registrador. `void runat(int)` não é `jal`: grava `$v0`, `$t0`–`$t9`, `$gp`, `$sp`, `$fp`, `$ra`, `$hi` e `$lo` em 1043–1059, escreve o endereço em 4088 e restaura esses registradores a partir de `lw $v0,1043`. O alvo `os-user` recusa HD, LCD, `runat` e `mem_read`. A troca de contexto pela rotina de trap, o timer, o round-robin, o CRUD e `IN`/`OUT` como trap continuam pendentes.
+O compilador expõe `lcdshow(modo, id, pid)`, `lcdack()` e `lcdsel()`. `loadHD`, `storeHD` e `loadROM` usam 4092 a 4095 e devolvem 0 quando `hd_status` é done e 1 quando é erro ou idle. 1020 a 1023 não é o disco. `mem_read(addr)` e `mem_write(addr, valor)` leem e escrevem uma palavra com o endereço no registrador. `void dispatch()` grava os 17 registradores do kernel em 1043–1059 e entra em `_resume`, que carrega o contexto de 1024–1041 e desce para usuário; a próxima trap passa por `_trap`, que salva o contexto no mesmo lugar e volta para depois do `dispatch()`. O alvo `os-user` recusa HD, LCD, `dispatch`, `mem_read` e `mem_write`. Os PCBs, o round-robin da opção 2 e o CRUD continuam pendentes.
 
 ## FAQ para apresentação
 
@@ -185,8 +185,9 @@ programa.cms
 ```
 
 O kernel inicia na IMEM, mostra o menu no LCD, copia do HD a janela de dados e
-o código do programa escolhido e chama `runat(3072)`. O `HLT` final do programa
-faz o processador voltar à instrução seguinte do kernel. Esse caminho está em
+o código do programa escolhido e chama `dispatch()`, que desce para modo
+usuário em 3072. Cada `IN`, `OUT` e o `HLT` final do programa são traps que
+voltam ao kernel; no `HLT`, o kernel retorna ao menu. Esse caminho está em
 `src/so.cms`, função `menu`, e é exercitado por
 `../processador/tb_menu.v`.
 
@@ -243,8 +244,8 @@ if (targetOsUser) {
 ```
 
 O alvo também limita o binário a 768 palavras, pois cada executável ocupa
-três setores do HD. Em `analyze.c`, chamadas a HD, LCD, `runat` e `mem_read`
-são recusadas para `os-user`. O alvo padrão continua sendo usado para o
+três setores do HD. Em `analyze.c`, chamadas a HD, LCD, `dispatch`,
+`mem_read` e `mem_write` são recusadas para `os-user`. O alvo padrão continua sendo usado para o
 kernel e para execução isolada durante o desenvolvimento.
 
 #### 5. Por que `J` e `JAL` recebem 3072, mas `BEQ` e `BNE` não? — IMPLEMENTADO
@@ -279,9 +280,10 @@ tamanho sem executar uma instrução especial. O encoder também garante um
 words[0] = makeF3(OP_NOP, (long)programSize);
 ```
 
-Num programa isolado, `HLT` congela o PC. Quando o kernel usou `runat`, o
-retorno está armado e o mesmo `HLT` devolve o controle ao kernel. Assim, a
-instrução possui dois comportamentos conforme o estado de execução.
+Num programa isolado, que roda em modo privilegiado, `HLT` congela o PC.
+Quando o kernel despacha o programa com `dispatch()`, ele roda em modo
+usuário e o mesmo `HLT` vira trap com causa 2. Assim, a instrução possui dois
+comportamentos conforme o modo.
 
 #### 7. Como o compilador oferece serviços de hardware sem adicionar opcodes à ISA? — IMPLEMENTADO
 
@@ -292,7 +294,7 @@ HD e LCD são acessados por **intrínsecos** que o compilador expande para
 st = loadHD(36, 1536);                 /* HD -> RAM */
 st = loadROM(cat_sector[idx], 3072);   /* HD -> IMEM */
 lcdshow(3, id, 0);                     /* tela RUN */
-runat(3072);                           /* entra na folha */
+dispatch();                            /* roda até a próxima trap */
 ```
 
 `loadHD`, por exemplo, grava setor em 4093, endereço em 4094 e comando em
@@ -313,9 +315,10 @@ O compilador usa `$gp` para globais, `$sp` para a pilha, `$fp` para o frame,
 ```
 
 Logo, salvar apenas o PC não basta: o processo voltaria à instrução correta
-com variáveis e retornos corrompidos. A Fase 2 prevê preservar PC mais 17
-registradores. O `runat` da opção 1 já grava e restaura esses 17, inclusive
-`$hi` e `$lo`. A troca de contexto por trap continua pendente.
+com variáveis e retornos corrompidos. A trap preserva PC mais 17
+registradores, inclusive `$hi` e `$lo`: `_trap` grava os do usuário em
+1024–1041 e `dispatch()` guarda os do kernel em 1043–1059. Falta copiar esse
+contexto para um PCB por processo, o que só a opção 2 exige.
 
 #### 9. Como o compilador evita que uma chamada apague um temporário? — IMPLEMENTADO
 
@@ -345,11 +348,11 @@ As mudanças centrais foram:
 - HD setorizado em `hd_sim.v`, com DMA;
 - LCD controlado por `display_ctx`;
 - MMIO em 4088–4095;
-- mecanismo `pc_load` + `HLT` armado para executar uma folha e voltar;
-- sinais de stall/freeze durante HD, `IN` e `OUT`.
-
-O timer, o modo privilegiado, `ctrl` em 4090 e a rotina de trap ainda não
-fazem parte do núcleo implementado.
+- modo usuário: `SW` em 4088 desce, e `HLT`, `IN`, `OUT` e o timer de 50
+  instruções sobem para a palavra 3 com a causa em 4089;
+- proteção da janela 1536–2303 e do MMIO em modo usuário;
+- `ctrl` em 4090 para ligar o timer e recarregar o saldo;
+- sinais de stall/freeze durante HD e durante `IN`/`OUT` do kernel.
 
 #### 11. Como funciona o HD simulado e por que ele não é apenas outra RAM? — IMPLEMENTADO
 
@@ -384,25 +387,29 @@ No último ciclo a operação é aposentada e o PC avança exatamente uma vez.
 Os testbenches `tb_hd_map` e `tb_hd_stall` verificam limites, cópia e esse
 comportamento.
 
-#### 13. Como `runat` executa um programa e retorna ao kernel sem preempção? — IMPLEMENTADO
+#### 13. Como o kernel executa um programa e retoma o controle? — IMPLEMENTADO
 
-`runat(3072)` salva registradores do kernel no mailbox e faz um `SW` em
-`pc_load` (4088). O hardware aceita o destino apenas se estiver entre 3072 e
-3839, guarda `PC + 1` em `kret` e arma o retorno.
+`dispatch()` grava os registradores do kernel em 1043–1059 e faz
+`jal _resume`. `_resume` guarda o ponto de volta em 1042, carrega os 17
+registradores do usuário de 1025–1041 e escreve o PC de 1024 em `pc_load`
+(4088). O hardware aceita o destino apenas entre 3072 e 3839 e, na mesma
+borda, põe o PC nele e desce para modo usuário.
 
-Quando o programa chega ao `HLT`, o processador:
+Quando o programa executa `HLT`, `IN` ou `OUT`, ou completa 50 instruções com
+o timer ligado, o processador:
 
 ```text
-PC <- kret
-epc <- PC do HLT
-cause <- 2
-armed <- 0
+cause     <- 2, 3, 4 ou 5
+epc       <- PC do HLT, PC+1 do IN/OUT ou o próximo PC no timer
+user_mode <- 0
+PC        <- 3
 ```
 
-O kernel então restaura seus registradores e continua após `runat`. Isso é
-uma chamada controlada de uma folha, não uma troca de contexto preemptiva.
-`tb_retorno` testa o mecanismo isoladamente e `tb_menu` testa o caminho
-integrado.
+Na palavra 3 está `_trap`, que grava os registradores do usuário em
+1025–1041 e o `epc` em 1024 e salta para o endereço de 1042. O kernel
+restaura seus registradores, lê a causa em 4089 e decide: atender E/S e
+despachar de novo, ou encerrar. `tb_trap` testa o mecanismo com proteção e
+timer, e `tb_menu` testa o caminho integrado.
 
 #### 14. Como o menu usa o LCD sem enviar strings caractere por caractere? — IMPLEMENTADO
 
@@ -430,7 +437,7 @@ Esses casos de corrida são verificados em `tb_lcd` e `tb_menu`.
 #### 15. O que o gerenciador de processos faz atualmente? — PARCIAL
 
 O que executa hoje é um PID 0 implícito na opção 1: a janela carregada é
-sempre a do PID 0 e o `runat(3072)` não consulta uma tabela de processos.
+sempre a do PID 0 e `run_one` não consulta uma tabela de processos.
 `so.cms` não guarda PCB, contexto nem busca circular. Arrays paralelos
 continuam sendo a forma prevista para a fase 2, porque C- não tem `struct`.
 
@@ -578,7 +585,8 @@ meio de traps.
 
 As causas planejadas devem ser registradas para que o kernel saiba se deve
 terminar um processo, atender E/S ou apenas reenfileirá-lo após o quantum.
-Hoje apenas a causa 2 do `HLT` armado é produzida.
+O hardware já produz as quatro causas: 2 (`HLT`), 3 (`IN`), 4 (`OUT`) e
+5 (timer). A opção 1 atende as três primeiras.
 
 ### Gerenciador de arquivos
 
