@@ -106,8 +106,7 @@
 \imprimirfolhaderosto*
 
 \begin{resumo}
-Este relatório apresenta o desenvolvimento de um projeto de um sistema operacional para um processador MIPS-Lite, contendo gerenciamento de processos, memória, sistema de arquivos e dispositivos de entrada e saída. O sistema consiste em um kernel monolítico escrito em C-, organizado em um único arquivo. O desenho prevê escalonamento \emph{round-robin}, quantum fixo e \emph{swapping} entre as memórias do processador e um disco rígido simulado em Verilog. A memória de instruções e a RAM possuem 4096 palavras. O supervisor previsto para a região protegida ainda não está na imagem. O projeto prevê até oito diretórios planos e dezesseis executáveis, inicia diretamente no kernel após o \emph{reset} e especifica chamadas de sistema bloqueantes para mediar a E/S dos programas. A opção 1 já executa um programa sem esses mecanismos pendentes.
-
+Este relatório descreve o sistema operacional do processador MIPS-Lite, com gerenciamento de processos, de memória, de catálogo e de entrada e saída. O núcleo é um kernel monolítico em C-, de 1769 palavras, residente nos endereços 0 a 1768. A imagem de \emph{reset} tem 4096 palavras: NOP de 1769 a 3070, o salto \texttt{J 3071} na palavra 3071 e zero de 3072 a 4095. Não há supervisor, e o intervalo 3840--4095 permanece em zero. Em modo usuário, o término, a entrada, a saída e o fim de um \emph{quantum} de 50 instruções desviam para a palavra 3, onde a rotina de \emph{trap} preserva um contexto de 18 palavras. O escalonador percorre dez blocos de controle em alternância circular e troca, pelo disco simulado, a folha de código e a janela de dados de 768 palavras. A criação, a renomeação e a remoção de arquivos permanecem para a fase seguinte. O comportamento foi exercitado em simulação; a síntese do mapa de 4096 palavras e a execução na FPGA ainda não foram realizadas.
 \noindent
 \textbf{Palavras-chave}: sistema operacional. processos. memória. sistema de arquivos. entrada e saída. MIPS-Lite.
 \end{resumo}
@@ -132,11 +131,11 @@ Um sistema computacional é formado por recursos de processamento, memória e di
 
 O presente trabalho define um sistema operacional para o processador MIPS-Lite implementado em Verilog nas etapas anteriores do projeto. O processador possui arquitetura baseada em MIPS, instruções de 32 bits e memórias separadas para dados e instruções. O software é produzido pelo compilador C- do projeto, que realiza as etapas de análise do código-fonte e gera o binário utilizado na inicialização da memória de instruções.
 
-O contrato do sistema substitui a ROM simples por uma memória de instruções gravável e acrescenta um disco rígido simulado e registradores de controle mapeados em memória. Desses registradores, têm efeito hoje o \texttt{pc\_load} (4088), a causa (4089), restrita à causa 2 do \texttt{HLT} armado, o contexto do LCD (4091) e os registradores do disco (4092 a 4095); o registrador de controle em 4090 ainda não é decodificado. O temporizador de \emph{quantum}, o modo privilegiado e o supervisor que receberia as interrupções são previstos e ainda não estão no \emph{hardware}. O sistema operacional ocupa a memória de instruções após o \emph{reset}, enquanto os programas permanecem no disco e são carregados sob demanda.
+O processador possui memórias de instruções e de dados com 4096 palavras, um disco rígido simulado e registradores de controle mapeados nos endereços 4088 a 4095. O \emph{reset} entra em modo privilegiado e executa o kernel a partir do endereço zero. Em modo usuário, \texttt{LW} e \texttt{SW} alcançam somente a janela de dados, e o término, a entrada, a saída e o fim do \emph{quantum} desviam para a palavra 3. O registrador de controle no endereço 4090 habilita o temporizador e recarrega o saldo de 50 instruções. Os programas permanecem no disco e são copiados para a folha quando um processo é despachado. O intervalo 3840--4095 permanece em zero, pois não há um supervisor separado do kernel.
 
 Além de integrar os componentes desenvolvidos nos laboratórios anteriores, a construção desse sistema permite observar, em uma plataforma reduzida, problemas que normalmente permanecem ocultos por sistemas operacionais de propósito geral. A preservação de contexto, a arbitragem da CPU, a movimentação de imagens entre memória e disco e a mediação da entrada e saída tornam explícita a relação entre arquitetura de computadores, compiladores e software de sistema. O projeto possui, portanto, motivação didática e técnica: validar esses mecanismos em um processador conhecido e compreender os compromissos impostos por recursos limitados.
 
-O relatório apresenta primeiro as técnicas de gerenciamento empregadas por sistemas operacionais e, em seguida, registra a organização e os algoritmos escolhidos para este sistema.
+O relatório apresenta primeiro as técnicas de gerenciamento empregadas por sistemas operacionais e, em seguida, registra a organização do kernel que a simulação executa.
 
 \chapter[Objetivos]{Objetivos}
 
@@ -174,7 +173,7 @@ Um processo é um programa em execução, acompanhado do estado necessário para
 
 \subsection{Estados de um processo}
 
-No kernel deste projeto, o vetor \texttt{proc\_state} representa os estados dos processos. O valor 0 indica uma posição livre na tabela, o valor 1 identifica um processo pronto e o valor 2 identifica o processo em execução. No desenho, ao final de um programa sua posição é liberada e pode ser utilizada por um novo processo; a função \texttt{destroy\_process} já faz essa liberação. A opção 1 atual, porém, não ocupa posição na tabela: executa o programa sem criar PCB.
+No kernel deste projeto, o vetor \texttt{pstate} representa a situação de cada uma das dez posições da tabela. O valor 0 indica uma posição livre e o valor 1 identifica um processo pronto. O ocupante da folha não recebe um terceiro código: \texttt{leaf\_pid} guarda esse PID, e o valor 15 indica folha vazia. O último PID despachado fica em \texttt{cur\_pid}. Quando o programa termina, a posição volta a livre e pode ser ocupada por outro processo em uma rodada seguinte.
 
 \subsection{Escalonamento da CPU}
 
@@ -182,13 +181,13 @@ O escalonador escolhe qual processo pronto deverá utilizar a CPU. Entre os algo
 
 No escalonamento \emph{round-robin}, os processos prontos são mantidos em uma fila circular. Cada processo executa durante uma fatia de tempo denominada \emph{quantum}. Quando essa fatia termina, o processo é interrompido e inserido novamente no final da fila, desde que ainda não tenha concluído. A técnica é apropriada para sistemas interativos por impedir que um único programa mantenha a CPU indefinidamente \cite{arpaci2018}.
 
-O tamanho do \emph{quantum} influencia o funcionamento do sistema. Um valor muito pequeno aumenta o número de trocas de contexto e o custo de gerenciamento. Um valor muito grande aproxima o comportamento do escalonamento não preemptivo. Na arquitetura adotada, o \emph{quantum} previsto é fixo em 50 instruções concluídas de usuário. Quando existir somente um processo pronto ou executando, o temporizador, ainda não implementado, ficará desabilitado, pois uma preempção apenas devolveria a CPU ao mesmo processo.
+O tamanho do \emph{quantum} influencia o funcionamento do sistema. Um valor muito pequeno aumenta o número de trocas de contexto e o custo de gerenciamento. Um valor muito grande aproxima o comportamento do escalonamento não preemptivo. Na arquitetura adotada, o \emph{quantum} é fixo em 50 instruções concluídas de usuário. A fila é o próprio vetor de dez posições, percorrido a partir do PID seguinte ao último despachado. Quando existe somente um processo pronto, o temporizador fica desabilitado, pois uma preempção devolveria a CPU ao mesmo processo.
 
 \subsection{Troca de contexto}
 
 A troca de contexto ocorre quando a CPU deixa de executar um processo e passa a executar outro. Para que o primeiro processo possa continuar posteriormente, seu estado deve ser armazenado no PCB ou em uma área reservada pelo sistema. Em seguida, o estado do próximo processo é restaurado.
 
-Os dados normalmente preservados incluem o contador de programa, o ponteiro da pilha, os registradores de propósito geral, o endereço de retorno e registradores especiais. Durante a troca, o kernel também precisa impedir que uma nova interrupção modifique um contexto ainda incompleto. Embora a operação não realize trabalho útil da aplicação, ela é necessária para permitir a multiprogramação.
+Os dados normalmente preservados incluem o contador de programa, o ponteiro da pilha, os registradores de propósito geral, o endereço de retorno e registradores especiais. Durante a troca, o kernel também precisa impedir que uma nova interrupção modifique um contexto ainda incompleto. Embora a operação não realize trabalho útil da aplicação, ela é necessária para permitir a multiprogramação. Neste kernel, o estado preservado tem dezoito palavras: o contador de programa, \texttt{\$v0}, \texttt{\$t0} a \texttt{\$t9}, \texttt{\$gp}, \texttt{\$sp}, \texttt{\$fp}, \texttt{\$ra}, \texttt{\$hi} e \texttt{\$lo}. O registrador \texttt{\$1} serve apenas de rascunho da rotina que grava e restaura esses valores.
 
 \section{Gerenciamento de Memória}
 
@@ -208,7 +207,7 @@ Na segmentação, o programa é separado de acordo com unidades lógicas de tama
 
 \subsection{\emph{Swapping}}
 
-O \emph{swapping} transfere o conteúdo de um processo entre a memória principal e uma unidade de armazenamento secundário. Quando um processo deixa a CPU, sua imagem pode ser gravada no disco; ao voltar a executar, essa imagem é restaurada. A técnica permite manter mais processos conhecidos pelo sistema do que imagens simultaneamente residentes na memória, porém seu custo é maior do que uma simples troca de registradores devido à quantidade de dados transferidos.
+O \emph{swapping} transfere o conteúdo de um processo entre a memória principal e uma unidade de armazenamento secundário. Quando um processo deixa a CPU, sua imagem pode ser gravada no disco; ao voltar a executar, essa imagem é restaurada. A técnica permite manter mais processos conhecidos pelo sistema do que imagens simultaneamente residentes na memória, porém seu custo é maior do que uma simples troca de registradores devido à quantidade de dados transferidos. Neste projeto, a imagem transferida é a janela fixa de 768 palavras do processo, e a folha de código é substituída no mesmo passo. O kernel permanece residente e não entra nessa troca.
 
 \section{Gerenciamento de Sistemas de Arquivos}
 
@@ -226,7 +225,7 @@ Na alocação encadeada, cada bloco indica a localização do próximo. O arquiv
 
 \subsection{Operações sobre arquivos}
 
-As operações fundamentais são criar, ler, atualizar e remover, frequentemente representadas pela sigla CRUD. No sistema definido, a criação corresponde à adição de um executável pronto, cujo mecanismo ainda não foi decidido; a leitura compreende a listagem e o carregamento; a atualização abrange a troca de seu identificador numérico e sua movimentação entre diretórios; e a remoção desativa a entrada correspondente.
+As operações fundamentais são criar, ler, atualizar e remover, frequentemente representadas pela sigla CRUD. No sistema definido, a criação corresponde à adição de um executável pronto, cujo mecanismo ainda não foi decidido; a leitura compreende a listagem e o carregamento; a atualização abrange a troca de seu identificador numérico e sua movimentação entre diretórios; e a remoção desativa a entrada correspondente. Nesta etapa, o kernel lê o catálogo e carrega o executável. A criação, a atualização e a remoção permanecem para a fase seguinte.
 
 \section{Gerenciamento de Dispositivos de Entrada e Saída}
 
@@ -250,26 +249,26 @@ O Acesso Direto à Memória, ou DMA, permite que um controlador transfira blocos
 
 \section{Visão Geral}
 
-O sistema operacional é um kernel monolítico em C- destinado ao processador MIPS-Lite. A linguagem C- utilizada pelo compilador não possui \texttt{\#include}, ligação de múltiplos arquivos, estruturas ou cadeias de caracteres. Por esse motivo, o código do kernel ocupa um único arquivo e suas estruturas são representadas por vetores paralelos.
+O sistema operacional é um kernel monolítico em C- destinado ao processador MIPS-Lite. A linguagem C- utilizada pelo compilador não possui \texttt{\#include}, ligação de múltiplos arquivos, estruturas ou cadeias de caracteres. Por esse motivo, o código do kernel ocupa um único arquivo, \texttt{so/src/so.cms}, e suas estruturas são representadas por vetores paralelos.
 
-A interface do menu é o LCD de duas linhas. \texttt{KEY[3]} avança a opção, \texttt{KEY[2]} recua e \texttt{KEY[1]} confirma a tela. Os \emph{switches} e os sete segmentos ficam para a entrada e a saída numérica dos programas, pelas instruções \texttt{IN} e \texttt{OUT}.
+A interface do menu é o LCD de duas linhas. \texttt{KEY[3]} avança a opção, \texttt{KEY[2]} recua e \texttt{KEY[1]} confirma a tela. Os \emph{switches} e os sete segmentos atendem à entrada e à saída numérica: o programa de usuário emite \texttt{IN} e \texttt{OUT}, e o kernel, em modo privilegiado, conversa com o periférico.
 
-O sistema inicia diretamente após o \emph{reset}, com o kernel residente nos endereços 0 a 3071. A folha da vez, 3072 a 3839, recebe um programa. O supervisor previsto para 3840 a 4095 ainda não está na imagem: essa faixa permanece em zero. Quando existir, o supervisor será um mecanismo de transição, não um segundo kernel. Ele não escolhe processos, não altera PCBs, não interpreta o sistema de arquivos, não atende operações de entrada e saída e não controla o menu. Esse papel continua especificado e ainda não está no hardware.
+O corpo compilado tem 1769 palavras e ocupa os endereços 0 a 1768. A região reservada ao kernel segue até a palavra 3071, onde está o salto de guarda \texttt{J 3071}. A folha da vez, 3072 a 3839, recebe um programa. O intervalo 3840 a 4095 permanece em zero. Não há supervisor: a \emph{trap} entra na palavra 3 do próprio kernel. O \emph{reset} inicia em modo privilegiado, com o PC em zero, e os programas permanecem no disco até serem copiados para a folha.
 
 \section{Estado Atual e Alcance da Especificação}
 
-Este capítulo descreve a arquitetura-alvo que deverá orientar a integração entre kernel, compilador e processador. Ele não afirma que todos os componentes já estejam implementados. No estado atual, \texttt{so.cms} ainda descreve quatro PCBs e não chama \texttt{create\_process} na opção 1. Essa opção já copia setores: \texttt{find\_program} e, se falhar, \texttt{show\_error}; \texttt{loadHD(36, 1536)} e \texttt{loadROM(cat\_sector[idx], 3072)}, ambos interrompidos por \texttt{show\_error} quando o retorno não é 0; senão \texttt{lcdshow(3, id, 0)} e \texttt{runat(3072)}, sem \texttt{wait\_choice} antes do programa. \texttt{loadHD}, \texttt{storeHD} e \texttt{loadROM} são emitidos em 4092 a 4095 e devolvem 0 quando \texttt{hd\_status} está concluído e 1 quando é erro. Os endereços 1020 a 1023 não são mais o disco. O processador tem memórias de 4096 palavras, HD simulado e o catálogo do LCD no endereço 4091. A escrita em 4088 arma o retorno só com destino em 3072--3839 e HD descongelado. Temporizador, modo privilegiado, supervisor, \emph{round-robin}, CRUD, leitura do setor 0 e \texttt{IN}/\texttt{OUT} como \emph{trap} continuam ausentes. As opções 2 e 3, o catálogo fixo e as boas-vindas permanecem.
+Este capítulo descreve o kernel e o \emph{hardware} exercitados em simulação. O modo privilegiado, o temporizador de 50 instruções, as \emph{traps}, a tabela de dez processos e a alternância circular fazem parte desse sistema. A leitura do catálogo no setor 0 também já ocorre no arranque.
 
-A seção do menu registra o que a simulação já percorre. As seções seguintes empregam o presente normativo para definir o contrato da arquitetura-alvo, e não para registrar resultados experimentais já obtidos. Expressões como ``o kernel realiza'' devem ser entendidas como requisitos de projeto. O futuro é reservado às etapas ainda necessárias para implementar e validar esses requisitos por testes de módulo, integração em simulação e execução na FPGA.
+Permanecem pendentes a escrita do catálogo e a execução na placa. Criar, renomear, mover e apagar programas não estão no kernel; a opção 3 apenas avisa que essas operações ficam para a fase seguinte. O mapa de 4096 palavras não foi sintetizado nem executado na FPGA, e o último arquivo de configuração \texttt{.sof} é anterior a esse mapa.
 
 \section{Menu no LCD}
 \label{sec:menu-lcd}
 
-O menu exercitado em simulação está em \texttt{so.cms}. O compilador traduz três chamadas para leituras e escritas da palavra no endereço 4091, sem opcode novo na ISA. \texttt{lcdshow(modo, id, pid)} monta e grava a palavra. \texttt{lcdack()} devolve o bit 27, zero ou um. \texttt{lcdsel()} devolve o índice da opção, nos bits 26 a 22. O zero é o primeiro item. O C- não tem operador de deslocamento; as máscaras são emitidas pelo gerador de \emph{assembly}, com \texttt{sl}, \texttt{sr} e \texttt{andi}.
+O menu está em \texttt{so.cms}. O compilador traduz três chamadas para leituras e escritas da palavra no endereço 4091, sem opcode novo na ISA. \texttt{lcdshow(modo, id, pid)} monta e grava a palavra. \texttt{lcdack()} devolve o bit 27, zero ou um. \texttt{lcdsel()} devolve o índice da opção, nos bits 26 a 22. O zero é o primeiro item. O C- não tem operador de deslocamento; as máscaras são emitidas pelo gerador de \emph{assembly}, com \texttt{sl}, \texttt{sr} e \texttt{andi}.
 
-Na escrita, o modo ocupa os bits 7 a 0, o identificador do programa os bits 17 a 8 e o PID os bits 21 a 18. A leitura devolve esses mesmos campos, o índice e o bit de confirmação. Os bits 31 a 28 ficam em zero. Se o modo mudar, a escrita apaga a confirmação e o índice volta a zero. Se o modo for o mesmo, o índice permanece e a escrita só apaga a confirmação que uma leitura já viu em um. \texttt{KEY[1]} liga a confirmação e não mexe no índice, desde que a CPU não esteja parada em \texttt{IN} ou \texttt{OUT}. O pulso que solta uma dessas duas instruções entrega o dado e não confirma o menu. Nesse mesmo ciclo, uma seta não altera o índice. \texttt{KEY[2]} e \texttt{KEY[3]} só andam quando a tela tem mais de um item e a CPU não está nessa espera. \texttt{KEY[0]} é o \emph{reset} da placa, ativo em nível baixo. O menu não o lê.
+Na escrita, o modo ocupa os bits 7 a 0, o identificador do programa os bits 17 a 8 e o PID os bits 21 a 18. A leitura devolve esses mesmos campos, o índice e o bit de confirmação. Os bits 31 a 28 ficam em zero. Se o modo mudar, a escrita apaga a confirmação e o índice volta a zero. Se o modo for o mesmo, o índice permanece e a escrita só apaga a confirmação que uma leitura já viu em um. \texttt{KEY[1]} liga a confirmação e não mexe no índice. Em modo usuário esse botão é ignorado pelo LCD: quem o consome é o kernel, no menu ou numa entrada ou saída privilegiada. O pulso que o kernel usa para concluir \texttt{IN} ou \texttt{OUT} entrega o dado e não confirma o menu. Nesse mesmo ciclo, uma seta não altera o índice. \texttt{KEY[2]} e \texttt{KEY[3]} só andam quando a tela tem mais de um item e a CPU não está parada em \texttt{IN} ou \texttt{OUT} privilegiado. \texttt{KEY[0]} é o \emph{reset} da placa, ativo em nível baixo. O menu não o lê, e ele não cancela uma rodada.
 
-O painel tem duas linhas de dezesseis caracteres. O texto sai de um catálogo fixo no Verilog. O programa escolhe o modo, o identificador e o PID; não envia caracteres. A \autoref{tab:lcd} lista as telas.
+O painel tem duas linhas de dezesseis caracteres. O texto sai de um catálogo fixo no Verilog. O programa escolhe o modo, o identificador e o PID; não envia caracteres. A \autoref{tab:lcd} lista as telas. O kernel usa as de boas-vindas, menu, execução, recusa, lista, quantidade e arquivos. A tela de aceite faz parte do catálogo do controlador.
 
 \begin{table}[H]
 \centering
@@ -293,44 +292,38 @@ O painel tem duas linhas de dezesseis caracteres. O texto sai de um catálogo fi
 \legend{Fonte: Autor.}
 \end{table}
 
-Os nomes da lista, na ordem do índice, são AREA, BUSCA, FAT, FIB, GCD, MEDIA, PRIMO, POT, DIG e SORT. Os quatro dígitos não saem dessa tabela: vêm do campo de identificador escrito pelo kernel. Os identificadores são 1 a 10, nos setores 20 a 29 da imagem do HD, na mesma ordem. O kernel guarda essa tabela em vetores. A leitura do setor zero ainda não preenche esses vetores.
+Os nomes da lista, na ordem do índice, são AREA, BUSCA, FAT, FIB, GCD, MEDIA, PRIMO, POT, DIG e SORT. Os quatro dígitos não saem dessa tabela: vêm do campo de identificador escrito pelo kernel. Os identificadores publicados a partir do setor 0 são 1 a 10, e o primeiro LBA de cada programa é $1+3\times$~posição, na mesma ordem. A \autoref{tab:programas} registra essa correspondência.
 
-Depois do \emph{reset}, a primeira tela é a de boas-vindas. \texttt{KEY[1]} abre o menu. Na primeira opção, a lista acompanha o índice: enquanto a confirmação ainda é zero, uma mudança de índice faz o kernel reescrever o identificador no mesmo modo, e o índice da tela é conservado. A confirmação chama \texttt{find\_program}. Se a busca falha, ou se \texttt{loadHD(36, 1536)} ou \texttt{loadROM} do setor do programa em 3072 não devolvem 0, a tela é ERR. No sucesso, o kernel mostra RUN com o identificador e PID 0 e chama \texttt{runat(3072)}. Não há \texttt{wait\_choice} antes do programa. O \texttt{HLT} armado devolve o menu. As opções 2 e 3 não carregam setor.
+Depois do \emph{reset}, a primeira tela é a de boas-vindas. \texttt{KEY[1]} abre o menu. Na primeira opção, a lista acompanha o índice: enquanto a confirmação ainda é zero, uma mudança de índice faz o kernel reescrever o identificador no mesmo modo, e o índice da tela é conservado. A reescrita é uma escrita em 4091. Para que um \texttt{KEY[1]} nessa janela não se perca, a escrita no mesmo modo só apaga a confirmação que uma leitura de 4091 já viu em um; um aperto ainda não lido, ou que chega no ciclo da própria escrita, continua valendo e a lista o atende na volta seguinte do laço. A troca de modo apaga sempre, para que um aperto não confirme uma tela que o usuário ainda não viu. Na segunda opção, a escrita que mantém a lista entre uma escolha e outra apaga a confirmação já lida, e o próximo programa exige um novo aperto.
 
-Na segunda opção, QUANTOS pergunta quantos programas entram na rodada. O valor é o índice mais um, de 1 a 10. O kernel então pede essa quantidade de identificadores na mesma lista. Ao terminar, mostra ERR. A preempção por quantum ainda não existe; a tela de erro é a recusa dessa opção, não uma falha de disco. Na terceira opção, a tela de arquivos avisa que criar, renomear e apagar ficam para a fase do catálogo. \texttt{KEY[1]} volta ao menu.
+A opção 1 é a mesma rodada da opção 2 com um único programa. O kernel guarda o identificador escolhido e chama \texttt{begin\_round}. A opção 2 pergunta a quantidade na tela QUANTOS. O valor é o índice mais um, de 1 a 10. O kernel guarda essa quantidade de identificadores e só então chama \texttt{find\_program} em todos. Se algum identificador não está no catálogo, a tela mostra ERR e nenhum PCB é criado. Repetir um identificador é permitido: as instâncias compartilham o trio de código e recebem PID, contexto e janela próprios. A opção 3 mostra a tela de arquivos, que avisa que criar, renomear e apagar ficam para a fase seguinte. \texttt{KEY[1]} volta ao menu.
 
-O menu não chama \texttt{input()} nem \texttt{output()}. As duas instruções também esperam \texttt{KEY[1]} e, enquanto esperam, a CPU não caminha pelas opções. O autoteste antigo, que fazia \texttt{output(111)}, não é chamado na entrada. Os códigos numéricos de sete segmentos que marcavam ``menu pronto'' ou ``insira o identificador'' pertenciam àquele menu por \emph{switches}. O menu atual não os emite. O sete segmentos recebe o \texttt{OUT} do programa em execução. No \texttt{tb\_menu}, a área produz base$\times$altura/2.
-
-A reescrita do identificador na lista é uma escrita em 4091 no mesmo modo. Entre a última leitura da confirmação, que deu zero, e essa escrita há 26 instruções, cerca de 5~ms com o relógio da CPU em aproximadamente 5~kHz. Para que um \texttt{KEY[1]} nessa janela não se perca, a escrita no mesmo modo só apaga a confirmação que uma leitura de 4091 já viu em um; um aperto ainda não lido, ou que chega no ciclo da própria escrita, continua valendo e a lista o atende na volta seguinte do laço. A troca de modo apaga sempre, para que um aperto não confirme uma tela que o usuário ainda não viu. Na segunda opção, a escrita que mantém a lista entre uma escolha e outra apaga a confirmação já lida, e o próximo programa exige um novo aperto.
-
-A opção 1 carrega o executável, salta para a folha e volta no \texttt{HLT}. A escrita em \texttt{pc\_load} (4088) só arma quando o destino está em 3072--3839 e o HD não está congelado: grava PC+1 em \texttt{kret} e na RAM 1042 e desvia. Fora da folha a escrita é ignorada; o sentinela 99 do \texttt{tb\_lcd} continua. O \texttt{HLT} armado volta a esse PC, grava a causa 2 em 4089 e desarma. O \texttt{HLT} sem arma congela o PC e acende LEDR[16]. A leitura de 4088 devolve \texttt{epc}. \texttt{ctrl} (4090) continua sem efeito. A troca de contexto de 18 palavras, com \texttt{\$hi} e \texttt{\$lo}, o supervisor, o timer e a leitura do setor 0 não fazem parte dessa opção.
+O menu não chama \texttt{input()} nem \texttt{output()}. Essas operações ocorrem dentro da rodada, quando uma \emph{trap} de usuário devolve o controle ao kernel. Enquanto o kernel espera \texttt{KEY[1]} numa entrada ou saída privilegiada, a CPU não caminha pelas opções. O sete segmentos recebe o valor apresentado por \texttt{output()}.
 
 \section{Arquitetura do Kernel}
 
 O arquivo único do kernel é dividido nas seguintes camadas lógicas:
 
 \begin{enumerate}
-    \item \textbf{shell e menu}: recebem comandos do usuário e apresentam os resultados;
-    \item \textbf{serviços do kernel}: realizam gerenciamento de processos, memória, arquivos e E/S;
-    \item \textbf{abstração de hardware}: concentra os acessos aos registradores mapeados em memória;
-    \item \textbf{módulos do processador}: fornecem memória, disco e periféricos em Verilog; temporizador e interrupções são previstos e ainda não existem.
+    \item \textbf{shell e menu}: recebem a escolha do usuário e apresentam o resultado no LCD;
+    \item \textbf{serviços do kernel}: realizam o gerenciamento de processos, a troca de memória, a leitura do catálogo e a E/S;
+    \item \textbf{abstração de hardware}: concentra os acessos aos registradores mapeados em memória e a passagem ao programa de usuário;
+    \item \textbf{módulos do processador}: fornecem memória, disco, LCD, modo usuário, \emph{traps} e temporizador em Verilog.
 \end{enumerate}
 
-Essa separação é lógica, pois todos os serviços em C- são compilados como um único programa. Os módulos de \emph{hardware} pertencem ao projeto do processador, enquanto o código C- concentra os serviços executados pelo kernel. A \autoref{fig:camadas} resume as camadas e indica, com contorno tracejado, os componentes ainda ausentes.
+Essa separação é lógica, pois todos os serviços em C- são compilados como um único programa. Os módulos de \emph{hardware} pertencem ao projeto do processador, enquanto o código C- concentra os serviços executados pelo kernel. A \autoref{fig:camadas} resume as camadas.
 
 \begin{figure}[H]
 \centering
 \caption{Camadas lógicas do sistema}
 \label{fig:camadas}
 \begin{tikzpicture}[
-    camada/.style={draw, text width=12.5cm, minimum height=0.9cm, align=center, font=\footnotesize},
-    previsto/.style={camada, dashed}
+    camada/.style={draw, text width=12.5cm, minimum height=0.9cm, align=center, font=\footnotesize}
 ]
-\node[camada]   (shell) at (0,4.5) {Shell e menu no LCD (\texttt{menu}, \texttt{choose\_program}, \texttt{wait\_choice})};
-\node[camada]   (serv)  at (0,3.3) {Serviços do kernel: processos, memória, arquivos e E/S (\texttt{so.cms})};
-\node[camada]   (hal)   at (0,2.1) {Abstração de \emph{hardware}: \texttt{loadHD}, \texttt{loadROM}, \texttt{storeHD}, \texttt{lcdshow}, \texttt{runat}};
-\node[camada]   (hw)    at (0,0.9) {Processador MIPS-Lite: \texttt{inst\_mem\_rw}, \texttt{data\_ram}, \texttt{hd\_sim}, \texttt{lcd\_controller}};
-\node[previsto] (prev)  at (0,-0.3) {Previstos: temporizador de \emph{quantum}, modo privilegiado, supervisor em 3840--4095};
+\node[camada] (shell) at (0,3.6) {Shell e menu no LCD (\texttt{menu}, \texttt{choose\_program}, \texttt{wait\_choice})};
+\node[camada] (serv)  at (0,2.4) {Serviços do kernel: processos, memória, catálogo e E/S (\texttt{so.cms})};
+\node[camada] (hal)   at (0,1.2) {Abstração de \emph{hardware}: \texttt{loadHD}, \texttt{loadROM}, \texttt{storeHD}, \texttt{lcdshow}, \texttt{dispatch}};
+\node[camada] (hw)    at (0,0.0) {Processador MIPS-Lite: memórias, disco, LCD, modo usuário, \emph{traps} e temporizador};
 \draw[->] (shell) -- (serv);
 \draw[->] (serv) -- (hal);
 \draw[->] (hal) -- node[right, font=\scriptsize] {MMIO 4088--4095} (hw);
@@ -338,59 +331,63 @@ Essa separação é lógica, pois todos os serviços em C- são compilados como 
 \legend{Fonte: Autor.}
 \end{figure}
 
-No desenho, o processador manterá um bit de modo controlado pelas \emph{traps} e pelo supervisor. Em modo usuário, operações privilegiadas não seriam executadas e as instruções \texttt{IN} e \texttt{OUT} solicitariam serviços do kernel. Em modo privilegiado, kernel e supervisor acessariam os mecanismos necessários à gerência do sistema. Esse bit ainda não existe no \emph{hardware}. A distinção prevista não constitui uma MMU e não pretende proteger o sistema contra binários manuais malformados.
+O processador mantém um bit de modo. O \emph{reset} entra privilegiado, e o kernel permanece nesse modo. A escrita privilegiada no endereço 4088, com destino na folha, desce para usuário na mesma borda de relógio. Em modo usuário, \texttt{LW} e \texttt{SW} só alcançam 1536--2303: fora da janela a escrita é descartada e a leitura devolve zero, inclusive no MMIO. \texttt{HLT}, \texttt{IN}, \texttt{OUT} e o fim do \emph{quantum} sobem de volta ao kernel. Essa distinção não é uma MMU e não traduz endereços. A memória de instruções não é alterada por \texttt{SW}. O disco só aceita base de memória de instruções entre 3072 e 3584, de modo que um setor de código não alcança o kernel.
 
 \section{Gerenciamento de Processos}
 
-O gerenciamento de processos é a função aprofundada neste projeto. O diretório previsto contém até dezesseis programas, dez deles presentes na imagem inicial. No desenho, o usuário seleciona de um a dez processos por rodada e pode escolher o mesmo programa mais de uma vez. A folha da vez e a janela de dados mantêm somente o ocupante em execução; as demais imagens ficam no disco. Hoje a opção 2 pergunta a quantidade, deixa escolher os identificadores na lista e mostra ERR, sem criar processos; a opção 1 executa um único programa sem PCB.
+O gerenciamento de processos é a função aprofundada neste projeto. A imagem inicial publica dez programas, e o usuário seleciona de um a dez processos por rodada, podendo repetir o mesmo programa. A folha da vez e a janela de dados mantêm somente o ocupante corrente; as demais imagens ficam no disco. A opção 1 e a opção 2 usam o mesmo laço de despacho.
 
 \subsection{Bloco de Controle de Processo}
 
-Devido à ausência de estruturas em C-, cada campo do PCB é armazenado em um vetor. A posição de mesmo índice nos diferentes vetores representa um processo. O desenho prevê dez PCBs, cada um com:
+Devido à ausência de estruturas em C-, cada campo do PCB é armazenado em um vetor. A posição de mesmo índice nos diferentes vetores representa um processo, e esse índice é o PID. Há dez posições:
 
 \begin{itemize}
-    \item estado, com os códigos livre, pronto e executando;
-    \item identificador numérico do programa e setor do executável;
-    \item 18 palavras de contexto: o PC de retomada e os registradores usados pela ABI do compilador.
+    \item \texttt{pstate}, com 0 para livre e 1 para pronto;
+    \item \texttt{pprog}, com o identificador numérico do programa;
+    \item \texttt{pcode}, com o primeiro LBA do trio de código;
+    \item \texttt{pseen}, com zero até o primeiro despacho daquele PID;
+    \item \texttt{pctx}, na posição $\mathrm{pid}\times 18+k$, com as 18 palavras de contexto.
 \end{itemize}
 
-O estado atual de \texttt{so.cms} é diferente e preliminar. Há quatro posições, nos vetores \texttt{proc\_state}, \texttt{proc\_pc}, \texttt{proc\_sp}, \texttt{proc\_rom\_base} e \texttt{proc\_data\_base}, e um vetor \texttt{ctx} de 64 palavras, isto é, quatro contextos de 16 registradores. As bases gravadas por \texttt{create\_process} ainda seguem o mapa anterior às memórias de 4096 palavras, e \texttt{save\_context} e \texttt{restore\_context} estão vazias. Nenhuma dessas funções é chamada pelo menu; apenas \texttt{init\_procs} é executada na inicialização e zera as quatro posições.
+Não há um valor de estado para ``executando''. Quem ocupa a folha é \texttt{leaf\_pid}, e o valor 15 significa folha vazia. O último PID despachado fica em \texttt{cur\_pid}. O \texttt{main} chama \texttt{init\_procs}, que zera a tabela, escreve \texttt{leaf\_pid} igual a 15 e \texttt{cur\_pid} igual a 9, porque \texttt{KEY[0]} não apaga a RAM. Cada rodada cujos identificadores foram aceitos repete essa inicialização antes de criar os processos.
 
-No desenho, o PID é o índice do PCB e as bases das imagens são fixas, por isso esses campos não precisam ser armazenados. O contrato de troca preserva PC, \texttt{\$v0}, \texttt{\$t0}--\texttt{\$t9}, \texttt{\$gp}, \texttt{\$sp}, \texttt{\$fp}, \texttt{\$ra}, \texttt{\$hi} e \texttt{\$lo}. São 17 registradores e o PC, totalizando 18 palavras por processo. Esse é o conjunto mínimo suficiente para a ABI atual; novos registradores somente poderão ser usados pelo compilador após a revisão desse contrato.
+O contexto preservado é o PC, \texttt{\$v0}, \texttt{\$t0}--\texttt{\$t9}, \texttt{\$gp}, \texttt{\$sp}, \texttt{\$fp}, \texttt{\$ra}, \texttt{\$hi} e \texttt{\$lo}. São 17 registradores e o PC. O registrador \texttt{\$1} é só o rascunho da rotina de \emph{trap}; o compilador não o emite no restante do programa, e a rotina não entra no conjunto salvo. \texttt{\$zero} também fica de fora, porque a leitura dele é sempre zero. As bases de código e de dados não variam por processo: todos usam a folha 3072 e a janela 1536, e as cópias inativas ficam no disco.
 
-No desenho, o kernel cria um processo no primeiro PID livre, busca que \texttt{find\_free\_slot} já realiza sobre as quatro posições atuais. O contexto inicial previsto tem o PC na folha e os registradores zerados, com exceção de \texttt{\$gp=1536} e \texttt{\$sp=1791}. A opção 1 não chama \texttt{create\_process}: carrega o setor 36 em 1536 e entra em 3072 pelo prólogo do próprio programa. O setor de dados associado ao PID também é zerado na criação ou reutilização previstas. O mesmo executável pode originar mais de um processo porque cada instância possui PID, contexto e setor de dados próprios.
+\texttt{spawn} marca o PID como pronto, guarda o identificador e o LBA, zera \texttt{pseen} e zera as 18 palavras, com o PC em 3072. O prólogo do alvo \texttt{os-user}, já no programa, carrega \texttt{\$gp} com 1536 e \texttt{\$sp} com 2303. O mesmo executável pode originar mais de um processo, porque cada instância possui PID, contexto e janela próprios e aponta para o mesmo trio em \texttt{pcode}.
 
 \subsection{Escalonador \emph{round-robin}}
 
-No desenho, a fila de prontos é representada pelo próprio vetor fixo de dez PCBs. Quando o processo atual encerrar seu \emph{quantum}, o temporizador produzirá uma interrupção, o contexto será salvo e o processo voltará ao estado pronto. O escalonador percorre circularmente as posições a partir do PID seguinte ao atual e escolhe a primeira marcada como pronta, sem manter uma fila FIFO separada. Essa busca já existe em \texttt{next\_process}, sobre as quatro posições atuais, e é usada por \texttt{context\_switch}; nenhuma das duas funções é chamada pelo menu.
+A fila de prontos é o próprio vetor de dez posições. \texttt{next\_ready} parte de \texttt{cur\_pid} e examina as dez entradas a partir do PID seguinte, voltando de 9 para 0. A primeira posição com \texttt{pstate} igual a 1 é a escolhida. Como \texttt{cur\_pid} começa em 9, a primeira escolha de uma rodada é o PID 0. Se nenhuma posição está pronta, \texttt{run\_round} escreve 0 em \texttt{ctrl} e devolve o menu, sem escrever em 4088.
 
-O algoritmo abaixo é o contrato da multitarefa. A opção 1 não o executa: não há supervisor, timer nem \texttt{DISPATCH}.
+O \emph{quantum} é de 50 instruções de usuário concluídas. Ao fim da 50ª, o hardware gera a causa 5. O PID permanece pronto e a busca segue. Quando só existe um processo pronto, o kernel escreve 2 em \texttt{ctrl} e o temporizador fica desligado, pois uma preempção devolveria a CPU ao mesmo processo. Com mais de um pronto, a escrita é 3, o que liga o temporizador e recarrega o saldo. A entrada e a saída retomam o mesmo PID, sem disco e sem nova escrita em \texttt{ctrl}, e o saldo permanece.
+
+A troca de folha só ocorre quando o PID escolhido difere de \texttt{leaf\_pid}. Nesse caso, \texttt{switch\_to} age assim. Se a folha não está vazia, grava a janela de quem sai a partir do setor $31+3\times\mathrm{PID}$. Carrega o trio de código de quem entra na folha. No primeiro despacho daquele PID, quando \texttt{pseen} vale 0, carrega a janela zerada dos setores 61 a 63; nos seguintes, carrega a janela a partir de $31+3\times\mathrm{PID}$. Escreve \texttt{ctrl}, mostra RUN com o identificador e o PID e passa a tratar essa folha como ocupada. Se o PID é o mesmo da folha, nenhum setor é movido. Com a folha vazia, a troca carrega três setores de código e três de janela. Se quem sai continua pronto, a gravação da janela acrescenta outros três setores.
+
+O fluxo de uma fatia, do desvio de usuário até a volta seguinte ao modo usuário, é o seguinte:
 
 \begin{enumerate}
-    \item a \emph{trap} transfere o controle ao supervisor e congela o temporizador;
-    \item o supervisor salva o contexto do usuário no \emph{mailbox} e grava a janela 1536--1791 no HD; o código do kernel permanece em 0--3071;
-    \item o kernel copia o contexto para o PCB e marca o processo atual como pronto, caso ele não tenha finalizado;
-    \item o escalonador seleciona o próximo processo pronto em ordem circular;
-    \item o kernel coloca o contexto e os parâmetros do PID escolhido no \emph{mailbox} e solicita \texttt{DISPATCH};
-    \item o supervisor carrega a folha a partir de 3072 e a janela do próximo PID em 1536, e restaura registradores e PC;
-    \item em uma preempção, o contador de 50 instruções é reiniciado e a execução de usuário é liberada.
+    \item em modo usuário, \texttt{HLT}, \texttt{IN}, \texttt{OUT} ou o fim da 50ª instrução grava a causa em 4089 e o PC de retomada em 4088, passa a privilegiado e desvia para a palavra 3;
+    \item \texttt{\_trap} grava os 17 registradores em 1025--1041 e o PC em 1024, e retorna a \texttt{dispatch()};
+    \item o kernel copia 1024--1041 para o \texttt{pctx} do PID e lê a causa em 4089;
+    \item a causa 3 grava o resultado de \texttt{input()} em \texttt{pctx}, na posição $\mathrm{pid}\times 18+1$; a causa 4 envia esse valor a \texttt{output()}; a causa 2 libera o PID e marca a folha vazia; a causa 5 mantém o PID pronto;
+    \item a busca circular escolhe o próximo pronto; sem pronto, \texttt{ctrl} recebe 0 e o menu volta, sem escrita em 4088;
+    \item se o PID difere de \texttt{leaf\_pid}, a troca grava a janela de quem sai quando a folha não está vazia, carrega o trio e a janela de quem entra e escreve \texttt{ctrl};
+    \item o kernel copia o \texttt{pctx} para 1024--1041 e chama \texttt{dispatch()}; \texttt{\_resume} restaura os registradores, e o \texttt{SW} em 4088 desce para usuário na mesma borda quando o destino está na folha.
 \end{enumerate}
 
-O temporizador previsto contaria somente instruções concluídas de programas de usuário. Ele ainda não está no hardware. A contagem ficaria desabilitada enquanto kernel ou supervisor executam, durante operações de entrada e saída e enquanto uma transferência do HD aguarda conclusão, e só seria habilitada com mais de um processo pronto ou executando. O relógio da CPU, na síntese, usa \texttt{CPU\_DIV} 5000, cerca de 5 kHz. O \texttt{tb\_menu} encurta esse divisor só na simulação.
+PC salvo fora de 3072--3839, ou causa fora de 2 a 5, é tratado como causa 2. Na causa 2, a janela de quem terminou não é gravada: a folha já está vazia quando o próximo processo, se houver, for carregado. Se qualquer carga ou gravação da troca falha, a rodada é abortada. Todos os PIDs são liberados, a folha fica vazia, \texttt{ctrl} recebe 0 e a tela mostra ERR.
 
 \subsection{Interrupções e término}
 
-O contrato do supervisor prevê cinco causas de \emph{trap}: fim do \emph{quantum}, término por \texttt{HLT}, entrada por \texttt{IN}, saída por \texttt{OUT} e cancelamento por \texttt{KEY[0]}. Hoje só o término é produzido: o \texttt{HLT} armado grava o código 2 em \texttt{cause} (4089), registrador que vale zero após o \emph{reset}. Os códigos das outras quatro causas ainda não foram fixados. Timer, \texttt{IN} e \texttt{OUT} salvarão o PC da próxima instrução. \texttt{HLT} e cancelamento registram o PC corrente apenas para diagnóstico, pois o processo não será retomado; no \texttt{HLT} armado atual, esse PC fica em \texttt{epc}, lido em 4088. Se \texttt{HLT} e timer coincidirem, \texttt{HLT} possui prioridade e o kernel libera o PCB.
+O hardware grava em 4089 quatro causas. Causas diferentes não coincidem no mesmo ciclo, porque os opcodes são exclusivos e o temporizador dispara ao fim de uma instrução. A causa 2 é o \texttt{HLT} de usuário e registra o próprio PC. A causa 3 é o \texttt{IN} e a causa 4 é o \texttt{OUT}, ambas com o PC da instrução seguinte. A causa 5 é o fim da 50ª instrução de usuário concluída e registra o próximo PC. A causa 1 fica reservada, e o hardware não a produz. \texttt{KEY[0]} não é causa: continua sendo o \emph{reset} da placa.
 
-O supervisor sempre salva a RAM do processo antes de trazer o kernel, inclusive em \texttt{HLT} e cancelamento. Em \texttt{IN}, o hardware registra o índice do registrador de destino; em \texttt{OUT}, registra o valor-fonte. O kernel executa sua própria operação privilegiada de E/S e, no caso de entrada, copia o valor recebido para o registrador correspondente no contexto salvo. Em seguida, despacha novamente o mesmo PID, sem alterar sua posição no \emph{round-robin}; o saldo do quantum é preservado. O \texttt{HLT} não exige confirmação adicional de saída.
+\texttt{IN} e \texttt{OUT} de usuário não esperam botão, não escrevem registrador e não tocam o sete segmentos. Em modo privilegiado, as mesmas instruções acessam o periférico. O kernel chama \texttt{input()} ou \texttt{output()} sobre a posição de \texttt{\$v0} no contexto, espera \texttt{KEY[1]} uma vez e retoma o mesmo PID. Cada saída pausa uma única vez. O \texttt{HLT} não pede outra confirmação, e o último valor permanece nos sete segmentos. Durante essa espera o temporizador está parado, porque o processador não está em modo usuário. O PCB não tem estado bloqueado: a espera segura a CPU até o botão, e os demais prontos seguem depois que o mesmo PID é despachado de novo.
 
-Em modo usuário, o contrato prevê a prioridade \texttt{KEY[0]}, \texttt{HLT}, \texttt{IN}/\texttt{OUT} e timer, nessa ordem. Esse modo privilegiado ainda não existe. No hardware atual, \texttt{IN} e \texttt{OUT} não geram \emph{trap}, e \texttt{KEY[0]} é o \emph{reset} da placa.
-
-Na arquitetura-alvo, \texttt{KEY[0]} é um pedido de cancelamento, distinto da restauração da imagem inicial. Durante uma transferência de HD, o pedido fica pendente até o setor terminar. Em uma rodada, o kernel libera os PCBs e retorna ao menu sem apagar arquivos; dentro de um submenu, a operação incompleta é abandonada. A imagem inicial somente é restaurada ao reconfigurar ou energizar novamente a FPGA. No hardware já integrado, esse botão é o \emph{reset} ativo em nível baixo da placa. O menu em simulação não o lê, e o cancelamento por \emph{software} ainda não existe.
+Em modo privilegiado, um \texttt{HLT} congela o PC. Em modo usuário, o mesmo opcode gera a causa 2. O \texttt{HLT} que encerra \texttt{\_resume} só executa quando a escrita em 4088 é recusada, isto é, quando o destino está fora da folha. O término de um programa de usuário é a causa 2, que libera o PID. Com a fila vazia, o menu volta sem despachar outro processo.
 
 \section{Gerenciamento de Memória}
 
-O processador utiliza arquitetura Harvard, com memória de instruções e memória de dados separadas. Ambas possuem 4096 palavras de 32 bits e endereçamento de 12 bits. O kernel permanece em 0--3071. A folha 3072--3839 e a janela de dados 1536--1791 são as regiões substituídas quando um programa entra. A \autoref{fig:mapa} mostra as três memórias lado a lado, fora de escala; as regiões tracejadas são previstas e ainda vazias.
+O processador utiliza arquitetura Harvard, com memória de instruções e memória de dados separadas. Ambas possuem 4096 palavras de 32 bits e endereçamento de 12 bits, de modo que o PC avança de um. O kernel permanece em 0--3071. A folha 3072--3839 e a janela de dados 1536--2303 são as regiões substituídas quando o ocupante muda. A \autoref{fig:mapa} mostra as três memórias lado a lado, fora de escala.
 
 \begin{figure}[H]
 \centering
@@ -404,28 +401,25 @@ O processador utiliza arquitetura Harvard, com memória de instruções e memór
 \begin{tikzpicture}
 % IMEM, 4096 palavras
 \node[font=\small\bfseries] at (1.45,7.0) {IMEM};
-\regiao{0}{0.0}{3.6}{kernel residente\\(\texttt{so.txt}: 0--1334;\\guarda \texttt{J 3071})}{0}{}
-\regiao{0}{3.6}{5.2}{folha da vez\\(programa)}{3072}{fill=gray!15}
-\regiao{0}{5.2}{6.4}{supervisor\\(previsto, em zero)}{3840}{dashed}
+\regiao{0}{0.0}{3.8}{kernel residente\\0--3071}{0}{}
+\regiao{0}{3.8}{5.4}{folha da vez\\(programa)}{3072}{fill=gray!15}
+\regiao{0}{5.4}{6.4}{reservado em zero}{3840}{}
 \node[font=\tiny, left] at (0,6.4) {4095};
 % RAM, 4096 palavras
 \node[font=\small\bfseries] at (5.45,7.0) {RAM};
-\regiao{4}{0.0}{1.6}{dados e pilha\\do kernel}{0}{}
-\regiao{4}{1.6}{2.4}{\emph{mailbox}}{1024}{}
-\regiao{4}{2.4}{3.2}{\emph{buffer} de setor}{1280}{}
-\regiao{4}{3.2}{4.0}{janela de dados}{1536}{fill=gray!15}
-\regiao{4}{4.0}{5.8}{reservado}{1792}{}
+\regiao{4}{0.0}{1.3}{dados e pilha\\do kernel}{0}{}
+\regiao{4}{1.3}{2.1}{\emph{mailbox}}{1024}{}
+\regiao{4}{2.1}{2.8}{\emph{buffer} de setor}{1280}{}
+\regiao{4}{2.8}{4.4}{janela de dados\\1536--2303}{1536}{fill=gray!15}
+\regiao{4}{4.4}{5.8}{reservado}{2304}{}
 \regiao{4}{5.8}{6.4}{MMIO}{4088}{}
 \node[font=\tiny, left] at (4,6.4) {4095};
 % HD, 64 setores
 \node[font=\small\bfseries] at (9.45,7.0) {HD (setores)};
-\regiao{8}{0.0}{0.6}{diretório}{0}{}
-\regiao{8}{0.6}{1.6}{código do kernel\\(hoje em NOP)}{1}{}
-\regiao{8}{1.6}{2.3}{dados do kernel}{13}{}
-\regiao{8}{2.3}{2.9}{reservado}{17}{}
-\regiao{8}{2.9}{4.2}{executáveis\\(10 em 20--29)}{20}{fill=gray!15}
-\regiao{8}{4.2}{5.2}{janelas dos\\PIDs 0--9}{36}{}
-\regiao{8}{5.2}{6.4}{reservado}{46}{}
+\regiao{8}{0.0}{0.7}{diretório}{0}{}
+\regiao{8}{0.7}{3.2}{executáveis\\(trios 1--30)}{1}{fill=gray!15}
+\regiao{8}{3.2}{5.6}{janelas dos\\PIDs 0--9}{31}{}
+\regiao{8}{5.6}{6.4}{janela limpa}{61}{}
 \node[font=\tiny, left] at (8,6.4) {63};
 % Transferências por DMA
 \node[font=\scriptsize, align=center] at (5.45,-0.6) {DMA de um setor de 256 palavras: \texttt{hd\_cmd}=1, HD$\rightarrow$RAM; \texttt{hd\_cmd}=2, HD$\rightarrow$IMEM; \texttt{hd\_cmd}=3, RAM$\rightarrow$HD};
@@ -435,49 +429,43 @@ O processador utiliza arquitetura Harvard, com memória de instruções e memór
 
 \subsection{Memória de instruções}
 
-A memória de instruções é gravável e possui duas portas. A porta A fornece ao processador a instrução indicada pelo PC; a porta B permite leitura e escrita pelo controlador de disco.
+A memória de instruções é gravável e possui duas portas. A porta A fornece ao processador a instrução indicada pelo PC. A porta B permite que o disco escreva um setor. Não há transferência da memória de instruções de volta para o disco: o código é recarregado do trio do programa, que não é automodificável.
 
-Os endereços de 0 a 3071 formam o kernel residente. Após o \emph{reset}, \texttt{so.txt} traz o kernel compilado nas palavras 0 a 1334, NOP de 1335 a 3070 e o salto de guarda \texttt{J 3071} na palavra 3071. A folha da vez, 3072 a 3839, recebe um programa. Os \texttt{J} e \texttt{JAL} do alvo \texttt{os-user} já somam 3072, e \texttt{BEQ} e \texttt{BNE} continuam relativos. Os endereços de 3840 a 4095 estão reservados ao supervisor protegido, que ainda não existe e permanece em zero. O kernel não é descartado para o programa executar. A porta B continua recebendo setores do disco.
+A imagem \texttt{processador/so.txt} tem 4096 palavras. O kernel compilado ocupa 0 a 1768. De 1769 a 3070 a imagem traz NOP, e a palavra 3071 é \texttt{J 3071}. De 3072 a 4095 a imagem traz zero, e 3840 a 4095 assim permanece durante a execução. Os \texttt{J} e \texttt{JAL} do alvo \texttt{os-user} já somam 3072, e \texttt{BEQ} e \texttt{BNE} continuam relativos. O kernel não é retirado da memória para o programa executar.
+
+Quando o fonte chama \texttt{dispatch()}, o compilador emite duas rotinas logo depois de \texttt{j main}. A palavra 0 é o NOP cujo campo informa o tamanho, a palavra 1 ajusta \texttt{\$sp} e a palavra 2 salta para \texttt{main}. Por isso \texttt{\_trap} ocupa as palavras 3 a 23, que são o vetor fixo do hardware, e \texttt{\_resume} ocupa as palavras 24 a 44.
+
+\texttt{\_trap} grava os 17 registradores em 1025--1041, lê o PC de retomada em 4088 e o grava em 1024, e salta para o endereço guardado em 1042, de volta a \texttt{dispatch()}. \texttt{\_resume} grava \texttt{\$ra} em 1042, restaura os 17 registradores e faz \texttt{SW} do PC de 1024 no endereço 4088. Se o valor está em 3072--3839, o processador assume esse PC e desce para usuário na mesma borda. O \texttt{HLT} final de \texttt{\_resume} só executa se esse destino for recusado. A rotina não usa multiplicação nem divisão, para não alterar \texttt{\$hi} e \texttt{\$lo} do processo. \texttt{dispatch()} grava os 17 registradores do kernel em 1043--1059 antes de entrar em \texttt{\_resume} e os restaura quando a \emph{trap} seguinte devolve o controle.
 
 \subsection{Memória de dados}
 
-Os endereços de 0 a 1023 são dados e pilha do kernel, quatro setores. O \emph{reset} do hardware põe \texttt{\$sp} em 1023; o alvo padrão do compilador emite \texttt{addi \$sp,\$zero,1015}. Um programa de usuário usa a janela 1536 a 1791, com \texttt{\$gp = 1536} e \texttt{\$sp = 1791}. A região de 1024 a 1279 guarda o estado protegido e o \emph{mailbox}. O contrato de 18 palavras, PC e 17 registradores incluindo \texttt{\$hi} e \texttt{\$lo}, continua especificado e não é o que a opção 1 grava. \texttt{runat} escreve \texttt{\$v0}, \texttt{\$t0} a \texttt{\$t9}, \texttt{\$gp}, \texttt{\$sp}, \texttt{\$fp} e \texttt{\$ra} em 1043 a 1057; \texttt{\$hi} e \texttt{\$lo} ficam de fora, e o hardware grava PC+1 em 1042. A região de 1280 a 1535 oferece um buffer de setor; 1792 a 4087 permanece reservada; e 4088 a 4095 pertence à E/S mapeada em memória.
+Os endereços de 0 a 1023 são dados e pilha do kernel. O \emph{reset} do hardware põe \texttt{\$sp} em 1023; o prólogo do alvo padrão, usado pelo kernel, emite \texttt{addi \$sp,\$zero,1015}. O registrador \texttt{\$gp} do kernel permanece em zero. Um programa de usuário usa a janela 1536 a 2303, de 768 palavras, com \texttt{\$gp} igual a 1536 e \texttt{\$sp} igual a 2303. Não há realocação de dados dentro da janela: o programa já nasce com esses endereços.
 
-O contrato inicial do \emph{mailbox} reserva 1024--1041 para o contexto de usuário, 1042--1059 para o contexto do kernel, 1060 para a causa, 1061 para o PID atual, 1062 para o próximo PID, 1063 para o destino de \texttt{IN}, 1064 para o valor de \texttt{OUT}, 1065 e 1066 para os setores de código e dados do próximo PID, 1067 como reservado e 1068 para o saldo do \emph{quantum}. Esse despacho por \texttt{ctrl} ainda não tem efeito no hardware, e o modo privilegiado não está implementado. A opção 1 usa o \texttt{SW} em 4088, não o supervisor. \texttt{runat} grava quinze registradores em 1043--1057 e deixa \texttt{\$hi} e \texttt{\$lo} de fora.
-
-O registrador \texttt{\$gp} do kernel permanece em zero. No alvo \texttt{os-user} o prólogo é \texttt{addi \$gp,\$zero,1536} e \texttt{addi \$sp,\$zero,1791}, depois \texttt{j main}. O alvo padrão continua com \texttt{addi \$sp,\$zero,1015} e saltos a partir de 0. Não há realocação de dados dentro da janela: o programa já nasce com esses endereços.
+O \emph{mailbox} ocupa 1024 a 1279. As palavras em uso são 1024 a 1059. A palavra 1024 é o PC do processo; 1025 a 1041 são os 17 registradores dele; 1042 é o ponto de volta do kernel; 1043 a 1059 são os 17 registradores do kernel. De 1060 a 1279 o espaço permanece sem uso. A causa é lida em 4089, e o saldo fica no temporizador. O \emph{buffer} de um setor ocupa 1280 a 1535. De 2304 a 4087 a RAM permanece reservada, e 4088 a 4095 são a entrada e saída mapeadas. Em modo usuário, esses endereços devolvem zero na leitura e descartam a escrita.
 
 \subsection{Política de transferência}
 
-Antes de trocar o ocupante, o contrato prevê que uma \emph{trap} ou chamada de despacho entre no supervisor. Ele salvaria o contexto, gravaria no HD a janela do ocupante, substituiria só a folha a partir de 3072 e restauraria PC e registradores. O controlador transfere setores de 256 palavras, uma palavra por ciclo de \texttt{clk\_cpu}. A opção 1 já faz duas transferências sem supervisor: o setor 36 para 1536 e o setor do programa para 3072. Não recarrega o kernel.
+O controlador move setores de 256 palavras, uma palavra por ciclo de \texttt{clk\_cpu}, pela porta B. A troca ocorre com o kernel em modo privilegiado e com o temporizador parado. O kernel grava no disco a janela de quem sai quando a folha não está vazia, substitui a folha a partir de 3072 e restaura a janela de quem entra. O código residente em 0--3071 não é recarregado.
 
-Código de kernel e executáveis possui cópia prevista no HD e não é automodificável, portanto não há escrita de retorno da IMEM. O retorno da opção 1 não recarrega setores de código: o \texttt{HLT} armado desvia para o PC salvo no kernel, que permaneceu em 0--3071. A troca completa da janela e o supervisor continuam pendentes. A RAM mutável, no contrato completo, continua sendo gravada antes de ser substituída.
+A primeira carga de um PID usa a janela limpa, setores 61 a 63, sempre zerados. As cargas seguintes usam o trio que começa em $31+3\times\mathrm{PID}$, na faixa 31 a 60. O término pela causa 2 marca a folha vazia sem gravar a janela de quem acabou. Uma falha de disco nessa sequência aborta a rodada, como descrito no escalonador.
 
-A primeira versão não acrescenta MMU, verificação de limites ou tratamento de instruções privilegiadas malformadas. O objetivo é validar os algoritmos de gerenciamento com os programas produzidos pelo compilador. Essas proteções permanecem como possíveis extensões, não como requisitos da implementação avaliada.
+A organização é de partições fixas, com uma folha de código e uma janela de dados. A proteção existente é o modo usuário, o limite da janela e o limite de base do disco na memória de instruções. O objetivo é validar os algoritmos de gerenciamento com os programas produzidos pelo compilador.
 
 \subsection{Contratos do compilador}
 
-O compilador produz o alvo padrão e o alvo \texttt{os-user}. O alvo \texttt{os-kernel} ainda não existe na linha de comando. O alvo padrão emite \texttt{addi \$sp,\$zero,1015} e saltos a partir de 0. Ele gera a ROM solta de \texttt{exemplos/} e também o kernel gravado em \texttt{so.txt}. O alvo \texttt{os-user} produz o prólogo \texttt{addi \$gp,\$zero,1536} e \texttt{addi \$sp,\$zero,1791}, depois \texttt{j main}. \texttt{J} e \texttt{JAL} somam 3072. \texttt{BEQ} e \texttt{BNE} continuam relativos. Imagem acima de 256 palavras é recusada, assim como chamadas de HD, LCD e \texttt{runat}. Os programas do menu saem desse alvo, nos setores 20 a 29.
+O compilador produz o alvo padrão e o alvo \texttt{os-user}. O alvo padrão emite \texttt{addi \$sp,\$zero,1015} e saltos a partir de 0. Ele gera a ROM solta de desenvolvimento e também o kernel gravado em \texttt{so.txt}. Oferece \texttt{mem\_read(addr)} e \texttt{mem\_write(addr, valor)}, com o endereço num registrador. O kernel usa os dois para o \emph{mailbox}, para a causa e para \texttt{ctrl}. \texttt{void dispatch()} grava os 17 registradores do kernel em 1043--1059, chama \texttt{\_resume} e, na volta, restaura esses registradores. A carga de \texttt{\$hi} ou \texttt{\$lo} também atualiza os registradores especiais correspondentes.
 
-Os executáveis de usuário e de teste começam com um NOP cujo campo de endereço informa o tamanho total do código e recebem \texttt{HLT} automático. Um programa de usuário ocupa no máximo um setor, incluindo o NOP inicial e o \texttt{HLT} final. O kernel compilado em \texttt{so.txt} tem 1335 palavras, também começa com o NOP de tamanho e termina o corpo com \texttt{HLT}. O \texttt{J 3071} da palavra 3071 é o guarda da imagem, fora dessas 1335 palavras. A função \texttt{main} do menu não retorna. O metadado de tamanho não reduz a transferência fixa de 256 palavras.
+O alvo \texttt{os-user} produz o prólogo \texttt{addi \$gp,\$zero,1536} e \texttt{addi \$sp,\$zero,2303}, depois \texttt{j main}. \texttt{J} e \texttt{JAL} somam 3072. \texttt{BEQ} e \texttt{BNE} continuam relativos. Imagem acima de 768 palavras é recusada, assim como chamadas de disco, de LCD, de \texttt{dispatch}, de \texttt{mem\_read} e de \texttt{mem\_write}. Das 768 palavras da janela, 128 ficam para a pilha, e dados estáticos acima de 640 palavras são recusados. A profundidade dinâmica das chamadas não é verificada pelo compilador. Os programas do menu saem desse alvo e entram nos trios do disco.
 
-O alvo \texttt{os-user} já recusa código acima de 256 palavras. O alvo \texttt{os-kernel}, ainda ausente, deverá rejeitar código que não caiba antes do salto de guarda na palavra 3071 e dados estáticos incompatíveis com a RAM 0--1023. A profundidade dinâmica da pilha será verificada nos testes de integração.
-
-Para que o kernel acesse os registradores mapeados e o buffer do HD sem aritmética geral de ponteiros, o alvo \texttt{os-kernel} oferecerá os intrínsecos \texttt{mmio\_read(addr)}, \texttt{mmio\_write(addr, value)}, \texttt{mem\_read\_abs(addr)} e \texttt{mem\_write\_abs(addr, value)}. O endereço deverá ser um literal constante: \texttt{mmio\_*} aceitará somente 4088--4095 e \texttt{mem\_*}, 0--4095. Eles serão traduzidos para \texttt{LW}/\texttt{SW} com base \texttt{\$zero} e endereço imediato absoluto de 14 bits e serão rejeitados em \texttt{os-user}. Esse alvo ainda não existe.
-
-\texttt{void runat(int)} já existe no alvo padrão e não é \texttt{jal}. Grava \texttt{\$v0}, \texttt{\$t0}--\texttt{\$t9}, \texttt{\$gp}, \texttt{\$sp}, \texttt{\$fp} e \texttt{\$ra} em 1043--1057, depois o \texttt{SW} do endereço em 4088, depois os \texttt{LW} na mesma ordem, começando em \texttt{lw \$v0,1043}. \texttt{\$hi} e \texttt{\$lo} ficam de fora. O alvo \texttt{os-user} recusa essa chamada.
+Os executáveis de usuário e o kernel começam com um NOP cujo campo informa o tamanho total do código e recebem \texttt{HLT} automático. Um programa de usuário ocupa no máximo três setores, 768 palavras, incluindo o NOP inicial e o \texttt{HLT} final. O kernel compilado tem 1769 palavras, também começa com o NOP de tamanho e termina o corpo com \texttt{HLT}. O \texttt{J 3071} da palavra 3071 fica fora dessas 1769 palavras. A função \texttt{main} do menu não retorna. O metadado de tamanho não reduz a transferência fixa de 256 palavras. Em modo privilegiado, \texttt{HLT} congela o PC. No programa despachado, o mesmo \texttt{HLT} é a causa 2.
 
 \section{Sistema de Arquivos}
 
-O sistema de arquivos armazena programas executáveis em até oito diretórios planos, sem subdiretórios. O disco simulado possui 8 trilhas, 8 setores por trilha e 256 palavras de 32 bits por setor. Sua capacidade total é de 64 setores, 16.384 palavras ou 64 KiB.
+O disco simulado possui 8 trilhas, 8 setores por trilha e 256 palavras de 32 bits por setor. Sua capacidade é de 64 setores, 16.384 palavras ou 64 KiB. O software endereça o disco por LBA entre 0 e 63. Internamente, a tradução utiliza \texttt{track = sector\_lba / 8}, \texttt{sector\_in\_track = sector\_lba \% 8} e \texttt{flat\_addr = sector\_lba * 256 + word\_offset}.
 
-O software endereça o disco por LBA entre 0 e 63. Internamente, a tradução utiliza \texttt{track = sector\_lba / 8}, \texttt{sector\_in\_track = sector\_lba \% 8} e \texttt{flat\_addr = sector\_lba * 256 + word\_offset}.
+O setor zero é o catálogo durável e ocupa 84 palavras; o restante do setor fica em zero. As quatro primeiras palavras formam o cabeçalho: assinatura 20261013, versão 1, capacidade de diretórios 8 e capacidade de arquivos 16. As palavras 4 a 19 guardam oito pares de diretório, com os campos ativo e nome numérico. As palavras 20 a 83 guardam dezesseis quádruplos de arquivo, com os campos ativo, slot do diretório, identificador e tamanho. Não há contadores redundantes, soma de verificação nem compactação. O primeiro LBA do executável é $1+3\times$~posição da entrada. O tamanho é o número de palavras do binário sem o NOP de cabeçalho.
 
-O setor zero é o catálogo durável e ocupa 84 palavras; o restante do setor fica em zero. As quatro primeiras palavras formam o cabeçalho: assinatura 20261013, versão 1, capacidade de diretórios 8 e capacidade de arquivos 16. As palavras 4 a 19 guardam oito pares de diretório, com os campos ativo e nome numérico. As palavras 20 a 83 guardam dezesseis quádruplos de arquivo, com os campos ativo, slot do diretório, ID e tamanho. Não há contadores redundantes, soma de verificação nem compactação. O setor do executável é derivado da posição de sua entrada, entre os setores 20 e 35.
-
-A imagem inicial em \texttt{hd\_image.txt} já contém esse catálogo. O slot 0 de diretório, a raiz, está ativo com nome 0, e os demais sete estão inativos. As dez primeiras entradas de arquivo valem (1, 0, ID, tamanho), com IDs de 1 a 10. O tamanho é o número de palavras do binário sem o NOP de cabeçalho: 27, 62, 33, 40, 73, 45, 56, 37, 43 e 161, na ordem dos setores 20 a 29. As seis entradas restantes estão inativas. O kernel ainda não lê o setor 0: a função \texttt{seed\_catalog} preenche os vetores com IDs e setores fixos, e a opção 1 usa essa tabela.
-
-Como a linguagem C- não possui cadeias de caracteres, nomes de diretórios e IDs de arquivos são números. O contrato reserva a faixa de 1 a 1023 para os nomes escolhidos pelo usuário e o valor zero para o SO ou para a ação de cancelar e voltar; o nome 0 da raiz na imagem inicial coincide com esse valor reservado. Diretórios e arquivos pertencem a espaços de nomes separados, de modo que um diretório e um arquivo podem usar o mesmo número. IDs de arquivo são globalmente únicos. Arquivos guardam o slot interno do diretório, e não seu nome; assim, renomear um diretório não exige alterar suas entradas de arquivo.
+No arranque, \texttt{load\_catalog} copia o setor 0 para o \emph{buffer} 1280--1535 e confere assinatura, versão e as duas capacidades. Publica, nos vetores \texttt{cat\_id} e \texttt{cat\_sector}, o identificador e o LBA das posições 0 a 9 que estiverem ativas. O tamanho permanece no setor. Uma entrada ativa nas posições 10 a 15 faz o carregamento recusar o diretório, porque esse trio colidiria com a janela do PID 0. Se a conferência falha, o kernel mostra ERR e ainda assim entra no menu; a busca de programa, com o catálogo vazio ou rejeitado, também recusa a rodada.
 
 \begin{table}[H]
 \centering
@@ -489,40 +477,57 @@ Como a linguagem C- não possui cadeias de caracteres, nomes de diretórios e ID
 \textbf{Setores} & \textbf{Conteúdo} \\
 \midrule
 0 & Catálogo persistente de diretórios e programas \\
-1--12 & Código do kernel, 3072 palavras, com o salto de guarda na palavra 3071. Na imagem atual esses setores estão em NOP; o kernel compilado está em \texttt{so.txt} \\
-13--16 & Dados e pilha do kernel \\
-17--19 & Reservados \\
-20--35 & Até 16 programas executáveis, um por setor \\
-36--45 & Imagens de RAM dos PIDs 0 a 9 \\
-46--63 & Reservados \\
+1--30 & Dez programas, três setores cada, primeiro LBA $1+3\times$~posição \\
+31--60 & Janelas dos PIDs 0 a 9, três setores cada, primeiro LBA $31+3\times\mathrm{PID}$ \\
+61--63 & Janela limpa, sempre em zero, usada no primeiro despacho de um PID \\
 \bottomrule
 \end{tabular}
 \legend{Fonte: Autor.}
 \end{table}
 
-No estado inicial, somente o diretório raiz está ativo. Ele ocupa o slot zero, tem o nome 0 na imagem e contém os dez programas iniciais. No desenho, a raiz pode ser renomeada, mas não excluída. Os demais sete diretórios poderão ser criados, selecionados, renomeados e excluídos. O kernel manterá um diretório atual, e as operações de arquivo atuarão somente sobre ele. Nenhuma dessas operações está ligada ao menu: a opção 3 apenas mostra a tela ARQUIVOS.
+O código do kernel não está nesses setores. Ele reside em \texttt{processador/so.txt}. Na imagem inicial, somente o diretório raiz está ativo: ocupa o slot zero, tem o nome 0 e contém os dez programas. Os outros sete diretórios estão inativos. As dez primeiras entradas de arquivo valem (1, 0, identificador, tamanho), com identificadores de 1 a 10, e as seis entradas restantes estão inativas. A \autoref{tab:programas} lista os trios. A área do triângulo está no LBA 1, com identificador 1. O fatorial está no LBA 7, com identificador 3.
 
-As operações de diretório previstas são listar, criar, selecionar, renomear e excluir. Excluir um diretório exige confirmação explícita e desativa logicamente todos os arquivos nele contidos; os setores deixam de estar referenciados e podem ser reutilizados. As operações de arquivo definidas são:
+\begin{table}[H]
+\centering
+\caption{Programas da imagem inicial do disco}
+\label{tab:programas}
+\small
+\begin{tabular}{cccc}
+\toprule
+\textbf{LBA} & \textbf{ID} & \textbf{Tamanho} & \textbf{Nome na lista} \\
+\midrule
+1 & 1 & 27 & AREA \\
+4 & 2 & 62 & BUSCA \\
+7 & 3 & 33 & FAT \\
+10 & 4 & 40 & FIB \\
+13 & 5 & 73 & GCD \\
+16 & 6 & 45 & MEDIA \\
+19 & 7 & 56 & PRIMO \\
+22 & 8 & 37 & POT \\
+25 & 9 & 43 & DIG \\
+28 & 10 & 161 & SORT \\
+\bottomrule
+\end{tabular}
+\legend{Fonte: Autor.}
+\end{table}
+
+Como a linguagem C- não possui cadeias de caracteres, nomes de diretório e identificadores de arquivo são números. O contrato reserva a faixa de 1 a 1023 para os nomes escolhidos pelo usuário. O nome 0 da raiz coincide com o valor que o contrato associa a voltar; esse conflito fica para a fase seguinte. Diretórios e arquivos pertencem a espaços de nomes separados. Identificadores de arquivo são globalmente únicos na regra do catálogo. Arquivos guardam o slot interno do diretório, e não o nome dele.
+
+O kernel desta etapa lê o catálogo e carrega o trio do programa escolhido. Não percorre diretórios, não mantém um diretório corrente e não grava o setor 0 de volta. A opção 3 só exibe o aviso da fase seguinte. A fase seguinte prevê as operações abaixo. A forma de acrescentar um executável pronto continua indefinida; a digitação de código binário pela placa foi descartada. O conteúdo de um executável não será editado depois de entrar no catálogo.
 
 \begin{itemize}
-    \item \textbf{listar}: percorrer as entradas ativas do diretório atual;
-    \item \textbf{carregar}: localizar o programa no diretório atual e transferir seu código para a IMEM;
-    \item \textbf{renomear}: substituir seu ID por outro ID globalmente livre;
+    \item \textbf{listar}: percorrer as entradas ativas do diretório corrente;
+    \item \textbf{carregar}: localizar o programa e transferir o trio para a folha, o que o kernel já faz sobre a lista publicada;
+    \item \textbf{renomear}: substituir o identificador por outro identificador globalmente livre;
     \item \textbf{mover}: alterar somente o slot de diretório armazenado na entrada;
-    \item \textbf{remover}: desativar a entrada, sem compactar o catálogo.
+    \item \textbf{remover}: desativar a entrada, sem compactar o catálogo, para que o LBA derivado da posição não mude.
 \end{itemize}
 
-O conteúdo de um executável não é editado depois que ele entra no sistema de arquivos. A forma de adicionar um executável pronto ao catálogo ainda está indefinida; a entrada manual de código binário pela placa foi descartada. O \texttt{so.cms} contém versões preliminares de \texttt{find\_program}, \texttt{list\_programs}, \texttt{rename\_program} e \texttt{delete\_program} sobre os vetores fixos; somente \texttt{find\_program} é usada, pela opção 1, e \texttt{delete\_program} ainda compacta a tabela, ao contrário do contrato.
-
-No contrato do catálogo, ainda não executado, o kernel carregará o setor 0 no \emph{buffer} 1280--1535 durante a inicialização e validará assinatura, versão e capacidades. Após cada criação, renomeação, movimentação ou exclusão aceita, montará a versão candidata nesse \emph{buffer} sem alterar os vetores ativos e concluirá uma transferência RAM$\rightarrow$HD do setor 0. Essa escrita única é o ponto de \emph{commit}: somente depois dela a mudança é publicada nos vetores e o sucesso é confirmado ao usuário. Não há cópia-espelho. Um cancelamento anterior ao \emph{commit} descarta o candidato; durante o \emph{commit}, a transferência do setor é concluída antes de o cancelamento ser tratado.
-
-Cada processo usa o setor de dados correspondente ao PID, por isso duas instâncias do mesmo executável preservam dados e contexto independentes. Alterações cujo \emph{commit} terminou persistem durante cancelamentos controlados; uma nova energização ou reconfiguração da FPGA restaura a imagem inicial.
+O ponto de publicação previsto para essas alterações é uma única escrita do setor 0, depois de o candidato ser montado no \emph{buffer} 1280--1535. Essa escrita não está no kernel. Cada processo usa a janela correspondente ao PID, por isso duas instâncias do mesmo executável preservam dados e contexto independentes. Uma nova energização ou reconfiguração da FPGA restaura a imagem inicial do disco.
 
 \section{Gerenciamento de Entrada e Saída}
 
-O kernel organiza logicamente a entrada e saída em serviços e controladores dentro do arquivo único. O menu utiliza somente o LCD e os botões \texttt{KEY[3]}, que avança, \texttt{KEY[2]}, que recua, e \texttt{KEY[1]}, que confirma. Os \emph{switches} e os sete segmentos atendem às instruções \texttt{IN} e \texttt{OUT} dos programas. O disco utiliza registradores próprios mapeados em memória.
-
-O disco e os controles do sistema usam E/S mapeada em memória. Os endereços reservados e suas funções são apresentados na \autoref{tab:mmio}.
+O kernel organiza a entrada e a saída no mesmo arquivo. O menu utiliza o LCD e os botões \texttt{KEY[3]}, que avança, \texttt{KEY[2]}, que recua, e \texttt{KEY[1]}, que confirma. Os \emph{switches} e os sete segmentos atendem a \texttt{input()} e \texttt{output()} do kernel. O disco utiliza registradores próprios mapeados em memória. Os endereços e as funções estão na \autoref{tab:mmio}. Em modo usuário, a leitura desses endereços devolve zero e a escrita é descartada.
 
 \begin{table}[H]
 \centering
@@ -533,75 +538,67 @@ O disco e os controles do sistema usam E/S mapeada em memória. Os endereços re
 \toprule
 \textbf{Endereço} & \textbf{Nome} & \textbf{Função} \\
 \midrule
-4088 & \texttt{pc\_load} & Escrita com destino em 3072--3839 e HD descongelado grava PC+1 em \texttt{kret} e na RAM 1042 e desvia. Fora da folha a escrita é ignorada. A leitura devolve \texttt{epc}. \\
-4089 & \texttt{cause} & O \texttt{HLT} armado grava 2 e desarma. Timer, \texttt{IN}, \texttt{OUT} e cancelar continuam especificados e ainda não são produzidos. \\
-4090 & \texttt{ctrl} & Especificado para modo, temporizador e \texttt{DISPATCH}. No \emph{hardware} integrado o endereço não é decodificado: a escrita é ignorada e a leitura devolve zero. \\
+4088 & \texttt{pc\_load} & Escrita privilegiada com destino em 3072--3839 coloca o PC nesse valor e desce para usuário na mesma borda. Fora da folha a escrita é ignorada. A leitura devolve o PC de retomada da última \emph{trap}. \\
+4089 & \texttt{cause} & 2 no \texttt{HLT}, com o próprio PC; 3 no \texttt{IN} e 4 no \texttt{OUT}, com PC+1; 5 no fim da 50ª instrução de usuário, com o próximo PC. A causa 1 é reservada e o hardware não a produz. \\
+4090 & \texttt{ctrl} & Somente escrita privilegiada; a leitura devolve zero. O bit 0 liga o temporizador para as próximas entradas em modo usuário. O bit 1 recarrega o saldo em 50. O kernel escreve 3 com mais de um pronto, 2 com um só e 0 quando a fila acaba. \\
 4091 & \texttt{display\_ctx} & Modo, identificador e PID na escrita. A leitura acrescenta o índice da opção e o bit 27 de confirmação. O catálogo está na \autoref{tab:lcd}. \\
 4092 & \texttt{hd\_cmd} & 0: nenhuma operação; 1: HD$\rightarrow$RAM; 2: HD$\rightarrow$IMEM; 3: RAM$\rightarrow$HD. Não há comando de IMEM para o HD. \\
-4093 & \texttt{hd\_sector} & Seleciona o setor lógico. \\
-4094 & \texttt{hd\_addr} & Define o endereço-base na memória. \\
+4093 & \texttt{hd\_sector} & Seleciona o setor lógico, de 0 a 63. \\
+4094 & \texttt{hd\_addr} & Define o endereço-base na memória. Na IMEM, a base aceita está entre 3072 e 3584. \\
 4095 & \texttt{hd\_status} & Somente leitura: 0 ocioso, 1 ocupado, 2 concluído e 3 erro. \\
 \bottomrule
 \end{tabular}
 \legend{Fonte: Autor.}
 \end{table}
 
-Para iniciar uma transferência, o kernel escreve o setor em 4093, o endereço-base em 4094 e o comando em 4092. O controlador captura esses três parâmetros uma única vez em registradores internos, ignora novas escritas de início enquanto ocupado, congela PC e sinais comuns de escrita e transfere uma palavra por ciclo. Após aposentar a 256ª palavra, encerra o comando, sinaliza conclusão, libera a CPU e permite que o PC avance exatamente uma vez. O intrínseco, já com o PC liberado, lê \texttt{hd\_status} e devolve 0 quando o estado é concluído e 1 quando é erro ou ocioso; só repete a leitura enquanto o estado é ocupado.
+Para iniciar uma transferência, o kernel escreve o setor em 4093, o endereço-base em 4094 e o comando em 4092. O controlador captura esses três parâmetros uma única vez em registradores internos, ignora novas escritas de início enquanto ocupado, congela o PC e os sinais comuns de escrita e transfere uma palavra por ciclo. Após aposentar a 256ª palavra, encerra o comando, sinaliza a conclusão, libera a CPU e permite que o PC avance exatamente uma vez. O intrínseco, já com o PC liberado, lê \texttt{hd\_status} e devolve 0 quando o estado é concluído e 1 quando é erro ou ocioso; só repete a leitura enquanto o estado é ocupado. \texttt{loadHD}, \texttt{storeHD} e \texttt{loadROM} usam esses endereços. A janela de RAM é movida em três setores, a partir de 1536, e o código da folha também, a partir de 3072.
 
-Na leitura de \texttt{ctrl}, o contrato reserva os bits 0 a 4 para modo privilegiado, temporizador habilitado, \emph{trap} pendente, HD ocupado e cancelamento pendente. Em uma escrita privilegiada, os bits 8, 9, 10 e 11 seriam pulsos de comando para habilitar o temporizador, desabilitá-lo, executar \texttt{DISPATCH} e reconhecer a causa tratada. Esse mapa ainda não atua: o endereço 4090 não altera o processador.
+O estado do HD passa de 0 para 1 quando um comando válido é aceito e termina em 2 ou 3. O valor 2 indica que as 256 palavras foram transferidas. O valor 3 informa setor, endereço ou comando inválido. O temporizador não conta durante essa espera, porque o processador está congelado fora do modo usuário.
 
-O estado do HD passa de 0 para 1 quando um comando válido é aceito e termina em 2 ou 3. O valor 2 indica que as 256 palavras foram transferidas; o valor 3 informa setor, endereço ou comando inválido. Ao retomar, o intrínseco devolve 0 em sucesso e 1 em erro, e a opção 1 trata o valor diferente de zero como \texttt{show\_error}. Alterações de catálogo não são publicadas antes do ponto de \emph{commit} definido no sistema de arquivos, contrato que a opção 1 ainda não exerce: o setor 0 não é lido.
-
-O compilador converte \texttt{input()} e \texttt{output()} nas instruções \texttt{IN} e \texttt{OUT}. No processador integrado elas acessam o periférico direto e não geram \emph{trap}. O \texttt{tb\_menu} confere que o \texttt{KEY[1]} de um \texttt{IN} não confirma o menu. O contrato ainda pendente é que, em modo usuário, essas instruções registrem causa, PC de retomada e operando e transfiram o controle ao supervisor. Esse modo privilegiado não está implementado.
-
-No contrato ainda pendente, ambas as operações aguardam confirmação em \texttt{KEY[1]}, bloqueiam o sistema inteiro e congelam o temporizador. Hoje o \texttt{IN} e o \texttt{OUT} já esperam \texttt{KEY[1]} no próprio programa. Cada \texttt{OUT} pausa uma única vez; o \texttt{HLT} seguinte não solicita outra confirmação e o último valor permanece nos sete segmentos. O LCD utiliza as mensagens fixas da \autoref{sec:menu-lcd}. Durante um programa, a tela RUN mostra o identificador e o PID. A caminhada do menu não usa \texttt{IN} nem \texttt{OUT}.
-
-O bloqueio global durante \texttt{IN} e \texttt{OUT}, com o supervisor retirando a imagem do processo, permanece especificado e não está implementado. A opção 1 deixa o programa na folha enquanto o \texttt{IN} espera \texttt{KEY[1]}. Escalonar outro usuário enquanto se aguarda uma ação humana exigiria transformar a chamada em uma requisição pendente. Uma versão posterior poderá introduzir o estado bloqueado no PCB.
+O compilador converte \texttt{input()} e \texttt{output()} nas instruções \texttt{IN} e \texttt{OUT}, sempre com o valor em \texttt{\$v0}. Em modo usuário, essas instruções geram as causas 3 e 4 e não tocam o periférico. Em modo privilegiado, acessam \emph{switches} e sete segmentos e esperam \texttt{KEY[1]}. O kernel atende a operação, grava ou lê a posição 1 do contexto e despacha de novo o mesmo PID, sem mover setores e sem reescrever \texttt{ctrl}. O saldo do \emph{quantum} permanece. A caminhada do menu não usa essas instruções.
 
 \section{Construção das Imagens Iniciais}
 
-A imagem de \emph{reset} já usada pelo Quartus é \texttt{processador/so.txt}, lida com \texttt{hd\_image.txt} pelo \texttt{MISC\_FILE} do \texttt{.qsf}. \texttt{so.txt} tem 4096 palavras: o kernel nas palavras 0 a 1334, NOP de 1335 a 3070, \texttt{J 3071} na palavra 3071 e zero de 3072 a 4095. O supervisor não está nessa imagem. Os padrões de síntese são \texttt{CPU\_DIV} 5000, \texttt{BTN\_STABLE} 1000000 e os tempos reais do LCD. O \texttt{tb\_menu} encurta esses parâmetros só na simulação. Os dez programas canônicos ocupam os setores 20 a 29 de \texttt{hd\_image.txt}. \texttt{compilador/exemplos/} não é essa imagem: \texttt{reset\_tests.sh} sem flag regenera a ROM solta e, com \texttt{--target=os-user}, grava só os setores 20 a 29.
+A imagem de \emph{reset} lida pelo Quartus é \texttt{processador/so.txt}, junto com \texttt{hd\_image.txt}, no diretório do processador. \texttt{so.txt} tem 4096 palavras: o kernel nas palavras 0 a 1768, NOP de 1769 a 3070, \texttt{J 3071} na palavra 3071 e zero de 3072 a 4095. Não há supervisor nessa imagem. Os padrões de síntese são \texttt{CPU\_DIV} 5000, cerca de 5~kHz, \texttt{BTN\_STABLE} 1000000 e os tempos reais do LCD. O \texttt{tb\_menu} encurta esses parâmetros só na simulação.
 
-Um empacotador determinístico ainda deverá fechar a imagem final, inclusive o supervisor em 3840--4095, que não será compilado pelo alvo C-. O salto de guarda já ocupado é o endereço 3071, com \texttt{J 3071}. O setor 0 de \texttt{hd\_image.txt} já traz o catálogo inicial descrito no sistema de arquivos, mas sua leitura continua fora da opção 1. Os setores 46 a 63 são reservados.
+O kernel sai do alvo padrão, com o NOP de tamanho e o \texttt{HLT} que o codificador põe em todo binário. As 1769 palavras são copiadas para o começo de \texttt{so.txt}. O salto de guarda permanece na palavra 3071, fora desse corpo. Os dez programas canônicos ocupam, em \texttt{hd\_image.txt}, os trios da \autoref{tab:programas}. As janelas 31 a 60 e a janela limpa 61 a 63 estão zeradas. A ROM solta de exemplos não é a imagem que o sistema executa.
 
 \section{Inicialização e Fluxo de Execução}
 
-O fluxo previsto de inicialização é o seguinte. O primeiro, o terceiro e o quarto itens ocorrem hoje. O segundo continua por fazer, porque o setor 0 não é lido; em seu lugar, \texttt{main} chama \texttt{seed\_catalog}, que preenche os vetores com IDs e setores fixos:
+O arranque percorre os passos seguintes. Todos eles estão no \texttt{main} e no menu:
 
 \begin{enumerate}
-    \item ao ligar a placa, \texttt{so.txt} coloca o kernel no endereço zero; o supervisor previsto permanece ausente;
-    \item o setor 0 seria carregado no \emph{buffer}, validado e copiado para os vetores do catálogo;
-    \item a tabela de processos é inicializada por \texttt{init\_procs}, ainda com as quatro posições preliminares;
-    \item o menu é apresentado e aguarda uma opção do usuário.
+    \item o \emph{reset} coloca o PC em zero, em modo privilegiado, sobre o kernel de \texttt{so.txt};
+    \item \texttt{init\_procs} zera os dez PCBs, põe \texttt{leaf\_pid} em 15 e \texttt{cur\_pid} em 9;
+    \item \texttt{load\_catalog} lê o setor 0, valida o cabeçalho e publica identificador e LBA; se a validação falha, a tela mostra ERR;
+    \item a tela de boas-vindas espera \texttt{KEY[1]} e o menu oferece as três opções.
 \end{enumerate}
 
-Na execução individual já simulada, a opção 1 localiza o programa, carrega o setor 36 em 1536 e o executável em 3072, mostra RUN e chama \texttt{runat(3072)}. O \texttt{HLT} armado volta ao kernel, que não foi retirado da IMEM. Não há supervisor nem desvio para o endereço zero.
+Na opção 1, o kernel guarda um identificador e chama \texttt{begin\_round} com N igual a 1. Na opção 2, guarda de um a dez identificadores e só então resolve todos com \texttt{find\_program}. Um identificador ausente mostra ERR e não cria PCB. Quando a lista é aceita, \texttt{init\_procs} recomeça a tabela, \texttt{spawn} cria os PIDs de 0 a $N-1$ e \texttt{run\_round} despacha em alternância circular. Cada despacho copia o \texttt{pctx} para 1024--1041 e chama \texttt{dispatch()}. Na volta, o kernel copia 1024--1041 para o PCB, trata a causa e busca o próximo pronto. Sem pronto, escreve 0 em \texttt{ctrl} e o menu volta, sem escrita em 4088.
 
-No contrato de multitarefa, ainda não ligado ao menu, os programas selecionados entrariam na fila de prontos. A cada interrupção o supervisor retornaria ao kernel, que atualizaria o PCB e selecionaria o próximo processo pronto. Esse fluxo não está implementado.
-
-Se \texttt{KEY[0]} for acionado enquanto um programa ocupa a folha, o contrato prevê que o cancelamento aguarde uma eventual transferência de setor terminar. No hardware já integrado, esse botão é o \emph{reset} da placa. O supervisor que recarregaria o kernel ainda não existe. O catálogo e os executáveis do HD não são apagados por esse \emph{reset} de software, que também ainda não existe.
+\texttt{KEY[0]} reinicia o PC e os registradores de controle. Não recarrega a memória de instruções, a RAM nem o disco, e não é um cancelamento de rodada. Como a RAM sobrevive a esse \emph{reset}, o \texttt{main} zera a tabela ao recomeçar. O catálogo e os executáveis do disco permanecem os da imagem carregada na configuração da FPGA.
 
 \section{Técnicas e Algoritmos Selecionados}
 
-A \autoref{tab:decisoes} resume as principais decisões do sistema.
+A \autoref{tab:decisoes} resume as principais decisões do sistema e o que a simulação já executa.
 
 \begin{table}[H]
 \centering
-\caption{Técnicas e algoritmos definidos para o projeto}
+\caption{Técnicas e algoritmos do sistema}
 \label{tab:decisoes}
 \small
 \begin{tabular}{p{3.0cm}p{4.0cm}p{5.7cm}}
 \toprule
 \textbf{Área} & \textbf{Método} & \textbf{Implementação} \\
 \midrule
-Kernel & Monolítico; supervisor ainda ausente & Kernel em um arquivo C-. O Assembly de 3840--4095 não está na imagem. \\
-Processos & \emph{Round-robin} previsto & A opção 1 não cria processo nem preempta. O timer está pendente; \texttt{next\_process} já faz a busca circular sobre quatro PCBs, mas o menu não a chama. \\
-Contexto & ABI de 18 palavras prevista & A opção 1 grava 15 registradores em 1043--1057, sem \texttt{\$hi} e \texttt{\$lo}. \\
-Memória & Folha e janela substituíveis & O kernel fica em 0--3071. A opção 1 troca a folha 3072--3839 e carrega o setor 36 em 1536. \\
-Arquivos & Oito diretórios planos e setores fixos & Dezesseis executáveis previstos. O setor 0 da imagem já tem o catálogo de 84 palavras, mas a opção 1 usa a tabela fixa de \texttt{seed\_catalog}. \\
-Disco & MMIO e transferência bloqueante & Comandos 1, 2 e 3 em 4092--4095; 256 palavras por setor; retorno 0 ou 1. \\
-E/S & \texttt{IN}/\texttt{OUT} diretos nesta etapa & Esperam \texttt{KEY[1]} no programa. A \emph{trap} que traria o kernel continua pendente. \\
-Inicialização & Kernel presente no \emph{reset} & \texttt{so.txt} já contém o kernel. A volta da opção 1 é o \texttt{HLT} armado, não o supervisor. \\
+Kernel & Monolítico, \emph{trap} no próprio núcleo & 1769 palavras em 0--1768. \texttt{\_trap} e \texttt{\_resume} nas palavras 3--44. 3840--4095 permanece em zero. \\
+Processos & \emph{Round-robin} sobre dez PCBs & Busca a partir do PID seguinte. A opção 1 é a rodada com N igual a 1. O temporizador desliga quando só há um pronto. \\
+Contexto & ABI de 18 palavras & PC, \texttt{\$v0}, \texttt{\$t0}--\texttt{\$t9}, \texttt{\$gp}, \texttt{\$sp}, \texttt{\$fp}, \texttt{\$ra}, \texttt{\$hi} e \texttt{\$lo}, no \emph{mailbox} e em \texttt{pctx}. \\
+Memória & Folha e janela substituíveis & Kernel em 0--3071. Folha 3072--3839. Janela 1536--2303. Em usuário, \texttt{LW}/\texttt{SW} só alcançam essa janela. \\
+Arquivos & Catálogo no setor 0 & Dez programas em trios a partir de $1+3\times$~posição. O arranque lê o setor 0. Criar, renomear e apagar continuam pendentes. \\
+Disco & MMIO e transferência bloqueante & Comandos 1, 2 e 3. Janelas em 31--60. Janela limpa em 61--63. Base de IMEM entre 3072 e 3584. \\
+E/S & \texttt{IN}/\texttt{OUT} de usuário como \emph{trap} & Causas 3 e 4. O kernel privilegiado executa \texttt{input()} e \texttt{output()}. \texttt{KEY[0]} é o \emph{reset}. \\
+Inicialização & Kernel presente no \emph{reset} & \texttt{so.txt} na memória de instruções. A fila vazia volta ao menu sem escrita em 4088. \\
 \bottomrule
 \end{tabular}
 \legend{Fonte: Autor.}
@@ -609,17 +606,15 @@ Inicialização & Kernel presente no \emph{reset} & \texttt{so.txt} já contém 
 
 \chapter{Conclusão}
 
-O estudo relaciona as funções de gerenciamento de processos, memória, arquivos e entrada e saída às restrições do processador MIPS-Lite e da linguagem C-. A ausência de ligação entre múltiplos arquivos conduziu à especificação de um kernel monolítico em \texttt{so.cms}. O kernel permanece residente em 0--3071 enquanto a folha recebe o programa. O supervisor Assembly em 3840--4095 continua especificado e ausente: não constitui BIOS, processo ou segundo kernel, e não devolve o controle na opção 1.
+O estudo relaciona as funções de gerenciamento de processos, memória, arquivos e entrada e saída às restrições do processador MIPS-Lite e da linguagem C-. A ausência de ligação entre múltiplos arquivos manteve o kernel monolítico em \texttt{so/src/so.cms}. O corpo compilado ocupa 1769 palavras, nos endereços 0 a 1768, e a região residente segue até o salto de guarda na palavra 3071. A folha 3072--3839 recebe o programa. O intervalo 3840--4095 permanece em zero, e a \emph{trap} entra na palavra 3 do próprio kernel.
 
-O desenho ainda prevê \emph{round-robin}, o contexto de 18 palavras com \texttt{\$hi} e \texttt{\$lo}, e a gravação da janela de dados. A opção 1 já executa um programa sem esses mecanismos. IMEM e RAM têm 4096 palavras. O disco tem 64 setores de 256 palavras. Os dez executáveis canônicos estão nos setores 20 a 29. Os setores 1 a 12 do HD seguem em NOP. O setor 0 ainda não é lido.
+O escalonamento é a alternância circular sobre dez PCBs, com contexto de 18 palavras, inclusive \texttt{\$hi} e \texttt{\$lo}. A opção 1 é a rodada de um processo, com o temporizador desligado. A opção 2 admite até dez processos e preempta ao fim de 50 instruções de usuário. A memória de instruções e a RAM têm 4096 palavras. O disco tem 64 setores de 256 palavras. Os dez executáveis ocupam trios a partir do LBA $1+3\times$~posição, as janelas ocupam os setores 31 a 60 e a janela limpa ocupa 61 a 63. A janela de RAM é 1536--2303. O arranque lê o setor 0.
 
-O sistema de arquivos foi definido com oito diretórios planos e operações para listar, carregar, renomear, mover e excluir programas; a forma de adicionar executáveis continua indefinida. O catálogo de 84 palavras já está no setor 0 da imagem do HD, mas essas operações não estão ligadas ao menu. A E/S dos programas por \emph{trap} permanece especificada. No hardware atual, \texttt{IN} e \texttt{OUT} acessam o periférico direto.
+O catálogo no disco continua com oito diretórios planos e dezesseis entradas. O kernel publica a lista e carrega o programa escolhido. Criar, renomear, mover e apagar, assim como a forma de acrescentar um executável pronto, permanecem para a fase seguinte. A entrada e a saída de usuário chegam ao kernel por \emph{trap}. \texttt{IN} e \texttt{OUT} privilegiados é que acessam os \emph{switches} e os sete segmentos. \texttt{KEY[0]} permanece o \emph{reset} da placa.
 
-O menu do LCD é percorrido em simulação, e a opção 1 carrega o programa. O \texttt{tb\_menu} executa a área, com dois \texttt{IN} e o \texttt{OUT} de base$\times$altura/2, volta ao menu com \texttt{\$gp} 0, carrega um segundo setor na folha e confere que o \texttt{KEY[1]} de um \texttt{IN} não confirma o menu. Os testes do processador \texttt{tb\_lcd}, \texttt{tb\_hd\_map}, \texttt{tb\_hd\_stall}, \texttt{tb\_menu} e \texttt{tb\_retorno} passam no Icarus Verilog; o último confere a causa 2, o \texttt{epc} na folha e o desarme do retorno. Essa execução individual foi validada em simulação, ainda não na placa, pois a síntese do mapa de 4096 palavras está pendente. \texttt{loadHD}, \texttt{storeHD} e \texttt{loadROM} já usam 4092 a 4095. Continuam pendentes o temporizador, o modo privilegiado, o supervisor, a troca de 18 palavras, o \emph{round-robin}, o CRUD, a leitura do setor 0 e \texttt{IN}/\texttt{OUT} como \emph{trap}.
+O \texttt{tb\_menu} percorre a opção 1 do programa de área, com duas entradas e a saída 12, e volta ao menu. No mesmo ensaio, a opção 2 executa duas instâncias do fatorial, com entradas 5 e 3, saídas 120 e 6, PIDs 0 e 1, causa 5 e janelas 31--33 e 34--36 distintas. Passam também \texttt{tb\_trap}, \texttt{tb\_lcd}, \texttt{tb\_hd\_map} e \texttt{tb\_hd\_stall}, no Icarus Verilog. Essa execução foi validada em simulação. A síntese do mapa de 4096 palavras e a execução na FPGA não foram feitas: o último \texttt{.sof} é anterior a esse mapa.
 
-As principais dificuldades previstas são respeitar os limites de código e pilha do C-, manter a ABI sincronizada com o contexto salvo, garantir que cada transferência bloqueante avance o PC uma única vez e diagnosticar falhas que atravessam compilador, software e Verilog. O custo do \emph{swapping} e o bloqueio global durante \texttt{IN}/\texttt{OUT} também limitam o desempenho, embora simplifiquem a primeira implementação. Essas limitações deverão ser medidas nos testes e poderão orientar versões posteriores com processos bloqueados, E/S concorrente e proteção de memória.
-
-Essas definições estabelecem a organização da arquitetura-alvo e sua comunicação com o compilador e o processador, mas sua conformidade dependerá dos resultados experimentais das próximas etapas.
+As principais dificuldades são respeitar os limites de código e de pilha do C-, manter a ABI sincronizada com o contexto salvo, garantir que cada transferência bloqueante avance o PC uma única vez e diagnosticar falhas que atravessam compilador, software e Verilog. O custo de mover setores inteiros a cada troca e a espera global por \texttt{KEY[1]} durante a entrada e a saída limitam o desempenho. O PCB não possui estado bloqueado, o que simplifica o núcleo. A escrita do catálogo e a execução na placa são as pendências que separam esta simulação do sistema completo.
 
 % ELEMENTOS PÓS-TEXTUAIS
 \phantompart

@@ -59,7 +59,7 @@ A gestão de processos pesa mais na nota, então a execução e o escalonamento 
 - [x] HD simulado em Verilog (`hd_sim.v`), integrado no top-level
 - [x] Memória de instrução gravável (`inst_mem_rw.v`), integrada no top-level
 - [x] LCD com mensagens fixas (`display_ctx` no endereço 4091)
-- [x] Sem BIOS: o reset busca `so.txt` na IMEM (kernel nas palavras 0–1033, NOP em 1034–3070 e `J 3071` na palavra 3071; 3072–4095 em zero)
+- [x] Sem BIOS: o reset busca `so.txt` na IMEM (kernel nas palavras 0–1768, NOP em 1769–3070 e `J 3071` na palavra 3071; 3072–4095 em zero)
 - [x] Remontar `hd_image.txt` (catálogo no setor 0, executáveis em trios a partir de `1 + 3×posição`, janelas a partir de `31 + 3×PID`)
 
 ### Fase 1 — Execução individual
@@ -91,17 +91,17 @@ O usuário escolhe N programas e o SO os executa com interrupção por quantum. 
 - [x] Modo usuário só acessa a janela 1536–2303: fora dela a escrita é descartada e a leitura devolve 0, inclusive no MMIO
 - [x] ctrl em 4090: bit 0 liga o timer na próxima descida, bit 1 recarrega o saldo de 50
 - [x] Timer de 50 instruções de usuário concluídas, congelado fora do modo usuário; a volta de IN/OUT mantém o saldo
-- [ ] Desligar o timer quando só há um processo pronto
+- [x] Desligar o timer quando só há um processo pronto
 - [x] O HD só copia para a IMEM com base entre 3072 e 3584
-- [ ] Tabela de 10 processos na RAM do kernel: estado, programa, trio de código e contexto de 18 palavras
-- [ ] Copiar o contexto de 1024–1041 para o PCB antes de reutilizar o mailbox
-- [ ] Na troca de PID, o kernel grava a janela de quem sai em `31 + 3×PID`, carrega o código e a janela de quem entra e recarrega o saldo pelo `ctrl`; com a folha vazia (sentinela 15) só carrega
-- [ ] A troca roda inteira em modo privilegiado, com o timer parado; KEY[0] continua sendo reset
+- [x] Tabela de 10 processos na RAM do kernel: estado, programa, trio de código, se já rodou e contexto de 18 palavras
+- [x] Copiar o contexto de 1024–1041 para o PCB antes de reutilizar o mailbox
+- [x] Na troca de PID, o kernel grava a janela de quem sai em `31 + 3×PID`, carrega o código e a janela de quem entra e recarrega o saldo pelo `ctrl`; com a folha vazia (sentinela 15) só carrega
+- [x] A troca roda inteira em modo privilegiado, com o timer parado; KEY[0] continua sendo reset
 - [x] IN e OUT de usuário: o kernel executa a operação sobre a posição 1 do contexto (`$v0`) e retoma o mesmo PID sem mexer no disco
-- [ ] HLT libera o PID e marca a folha vazia; quem terminou não volta a pronto; com a fila vazia o menu volta, sem despacho
+- [x] HLT libera o PID e marca a folha vazia; quem terminou não volta a pronto; com a fila vazia o menu volta, sem despacho
 - [x] Opção 1 como fila de um processo, com o timer desligado
-- [ ] Opção 2 grava os IDs escolhidos e roda round-robin a partir do PID seguinte
-- [ ] Duas instâncias do mesmo executável compartilham o trio de código e preservam dados e registradores distintos
+- [x] Opção 2 grava os IDs escolhidos e roda round-robin a partir do PID seguinte
+- [x] Duas instâncias do mesmo executável compartilham o trio de código e preservam dados e registradores distintos
 
 ### Fase 3 — CRUD de arquivos
 - [ ] Criar, renomear, mover e excluir programas no catálogo do HD
@@ -110,7 +110,7 @@ O usuário escolhe N programas e o SO os executa com interrupção por quantum. 
 
 `processador/so.txt` é a imagem de reset, com 4096 palavras. O Quartus a lê,
 junto com `hd_image.txt`, do diretório do processador (`MISC_FILE` no
-`.qsf`). O kernel compilado ocupa as palavras 0–1033. As palavras 1034–3070
+`.qsf`). O kernel compilado ocupa as palavras 0–1768. As palavras 1769–3070
 são NOP, a palavra 3071 é `J 3071` e 3072–4095 continuam zero. Não há
 supervisor separado: na fase 2, a rotina de trap fica no início do kernel. Os padrões de síntese são `CPU_DIV` 5000, `BTN_STABLE`
 1000000 e os tempos reais do LCD. O `tb_menu` encurta isso só na simulação.
@@ -149,11 +149,11 @@ KEY[3] avança e KEY[2] recua, com volta, só quando a tela tem mais de um item 
 
 Os nomes, na ordem do índice, são AREA, BUSCA, FAT, FIB, GCD, MEDIA, PRIMO, POT, DIG e SORT. Os dígitos vêm do identificador lido no setor 0: 1 a 10, primeiro LBA `1 + 3×posição`, na mesma ordem.
 
-No `so.cms`, o arranque lê o setor 0 para o buffer 1280 e publica a lista. A primeira opção lista um programa e, no Enter, chama `find_program`. Se a busca falha, ou se a janela do PID 0 ou o trio do programa não devolvem 0, a tela é ERR. No sucesso, `run_one` zera o contexto em 1024–1041, põe o PC em 3072, desliga o timer, mostra RUN com o identificador e PID 0 e chama `dispatch()` em laço. Na causa 3, o kernel faz `input()` e grava o valor na posição de `$v0`; na 4, faz `output()` dessa posição; na 2, marca a folha vazia (15) e volta ao menu. Não há espera de KEY[1] antes do programa. A segunda pergunta quantos programas e, depois de escolhê-los, mostra ERR, porque a preempção ainda não existe. A terceira avisa que arquivos ficam para a fase 3. O menu não chama `input()` nem `output()`: as duas instruções também esperam KEY[1], e o aperto que solta um `IN` não confirma o menu.
+No `so.cms`, o arranque lê o setor 0 para o buffer 1280 e publica a lista. A primeira opção lista um programa e entra na mesma rodada da segunda, com N = 1. A segunda pergunta quantos programas, guarda os IDs e só então chama `find_program`: se algum ID não existe, a tela é ERR e nenhum PCB é criado. No sucesso, `begin_round` zera a tabela, cria os PIDs 0 a N−1 e despacha em round-robin. A troca grava a janela de quem sai em `31 + 3×PID` quando a folha não está vazia, carrega o trio de quem entra e, no primeiro despacho daquele PID, a janela zerada dos setores 61–63. `ctrl` vale 3 com mais de um pronto e 2 com um só; a fila vazia escreve 0 e volta ao menu, sem `SW` em 4088. IN e OUT gravam ou leem `pctx[pid × 18 + 1]` e retomam o mesmo PID sem disco. A terceira opção avisa que arquivos ficam para a fase 3. O menu não chama `input()` nem `output()`: as duas instruções também esperam KEY[1], e o aperto que solta um `IN` não confirma o menu.
 
 O sete segmentos continua sendo a saída de `OUT`. O `tb_menu` executa a área, com dois `IN` e o `OUT` de base×altura/2, volta ao menu com `$gp` 0 e carrega um segundo setor na folha. Os códigos 10, 11, 41, 42, 51, 111, 800 e 900 eram o menu antigo, feito com switches. O menu do LCD não os mostra.
 
-O compilador expõe `lcdshow(modo, id, pid)`, `lcdack()` e `lcdsel()`. `loadHD`, `storeHD` e `loadROM` usam 4092 a 4095 e devolvem 0 quando `hd_status` é done e 1 quando é erro ou idle. 1020 a 1023 não é o disco. `mem_read(addr)` e `mem_write(addr, valor)` leem e escrevem uma palavra com o endereço no registrador. `void dispatch()` grava os 17 registradores do kernel em 1043–1059 e entra em `_resume`, que carrega o contexto de 1024–1041 e desce para usuário; a próxima trap passa por `_trap`, que salva o contexto no mesmo lugar e volta para depois do `dispatch()`. O alvo `os-user` recusa HD, LCD, `dispatch`, `mem_read` e `mem_write`. Os PCBs, o round-robin da opção 2 e o CRUD continuam pendentes.
+O compilador expõe `lcdshow(modo, id, pid)`, `lcdack()` e `lcdsel()`. `loadHD`, `storeHD` e `loadROM` usam 4092 a 4095 e devolvem 0 quando `hd_status` é done e 1 quando é erro ou idle. 1020 a 1023 não é o disco. `mem_read(addr)` e `mem_write(addr, valor)` leem e escrevem uma palavra com o endereço no registrador. `void dispatch()` grava os 17 registradores do kernel em 1043–1059 e entra em `_resume`, que carrega o contexto de 1024–1041 e desce para usuário; a próxima trap passa por `_trap`, que salva o contexto no mesmo lugar e volta para depois do `dispatch()`. O alvo `os-user` recusa HD, LCD, `dispatch`, `mem_read` e `mem_write`. Os dez PCBs e o round-robin da opção 2 estão no kernel. O CRUD continua pendente.
 
 ## FAQ para apresentação
 
@@ -301,7 +301,7 @@ dispatch();                            /* roda até a próxima trap */
 4092, depois consulta o status em 4095. A vantagem é reutilizar a ISA
 existente. A análise semântica restringe esses intrínsecos ao kernel.
 
-#### 8. Qual convenção de chamadas precisa ser preservada numa troca de contexto? — PARCIAL
+#### 8. Qual convenção de chamadas precisa ser preservada numa troca de contexto? — IMPLEMENTADO
 
 O compilador usa `$gp` para globais, `$sp` para a pilha, `$fp` para o frame,
 `$ra` para retorno, `$v0` para resultado, `$t0`–`$t9` para temporários e
@@ -317,8 +317,8 @@ O compilador usa `$gp` para globais, `$sp` para a pilha, `$fp` para o frame,
 Logo, salvar apenas o PC não basta: o processo voltaria à instrução correta
 com variáveis e retornos corrompidos. A trap preserva PC mais 17
 registradores, inclusive `$hi` e `$lo`: `_trap` grava os do usuário em
-1024–1041 e `dispatch()` guarda os do kernel em 1043–1059. Falta copiar esse
-contexto para um PCB por processo, o que só a opção 2 exige.
+1024–1041 e `dispatch()` guarda os do kernel em 1043–1059. Na volta, o kernel
+copia essas 18 palavras para `pctx` do PID antes de reutilizar o mailbox.
 
 #### 9. Como o compilador evita que uma chamada apague um temporário? — IMPLEMENTADO
 
@@ -434,34 +434,31 @@ Esses casos de corrida são verificados em `tb_lcd` e `tb_menu`.
 
 ### Gerenciador de processos
 
-#### 15. O que o gerenciador de processos faz atualmente? — PARCIAL
+#### 15. O que o gerenciador de processos faz atualmente? — IMPLEMENTADO
 
-O que executa hoje é um PID 0 implícito na opção 1: a janela carregada é
-sempre a do PID 0 e `run_one` não consulta uma tabela de processos.
-`so.cms` não guarda PCB, contexto nem busca circular. Arrays paralelos
-continuam sendo a forma prevista para a fase 2, porque C- não tem `struct`.
+Há dez PCBs em arrays paralelos: estado, ID do programa, trio de código, se aquele PID já rodou e 18 palavras de contexto. O PID é o índice. `leaf_pid` vale 15 quando a folha está vazia e `cur_pid` guarda o último despachado. A opção 1 e a opção 2 usam o mesmo laço. A busca começa no PID seguinte e, com a fila vazia, o menu volta sem escrever em 4088.
 
-#### 16. Como será o escalonamento round-robin? — FASE 2
+#### 16. Como é o escalonamento round-robin? — IMPLEMENTADO
 
 Round-robin dá a cada processo pronto um quantum fixo e percorre os PIDs
-circularmente. O kernel ainda não tem essa busca. A fase 2 percorre dez
-entradas e liga a escolha às interrupções.
+circularmente. A busca olha as dez entradas a partir de `cur_pid + 1`, com
+volta ao 0 quando passa de 9. O C- não tem resto; o wrap é uma comparação
+com 10.
 
 ```c
-/* desenho da fase 2, ainda sem código no kernel */
-candidate = (current_pid + i) módulo quantidade_de_pcbs;
-if (proc_state[candidate] == PRONTO) return candidate;
+candidate = cur_pid + 1
+if (candidate == 10) candidate = 0
+if (pstate[candidate] == 1) return candidate
 ```
 
-Ao fim de 50 instruções de usuário, o timer deverá causar uma trap. O kernel
-salvará o processo atual, escolherá o próximo estado `PRONTO` e o despachará
-com `dispatch()`. Se houver somente um processo executável, o timer fica
-desligado para evitar trocas inúteis.
+Ao fim de 50 instruções de usuário, o timer causa a trap 5. O kernel
+mantém o PID pronto, escolhe o próximo e o despacha com `dispatch()`.
+Se houver somente um processo pronto, o `ctrl` fica em 2 e o timer desliga.
 
-#### 17. O que é um PCB e quais dados precisam ser salvos neste projeto? — FASE 2
+#### 17. O que é um PCB e quais dados precisam ser salvos neste projeto? — IMPLEMENTADO
 
-PCB é o bloco de controle do processo. O desenho final prevê dez posições
-com estado, ID do programa, setor do executável e um contexto de 18 palavras:
+PCB é o bloco de controle do processo. O kernel guarda dez posições
+com estado, ID do programa, trio de código, se já rodou e um contexto de 18 palavras:
 
 ```text
 PC, $v0, $t0–$t9, $gp, $sp, $fp, $ra, $hi, $lo
@@ -472,7 +469,7 @@ dele. `$zero` também não é salvo porque sempre lê zero. Bases de IMEM e RAM
 não precisam ficar por processo: todos usam as mesmas janelas 3072 e 1536;
 as cópias inativas ficam no HD.
 
-#### 18. Qual é a diferença entre escalonamento, troca de contexto e preempção? — FASE 2
+#### 18. Qual é a diferença entre escalonamento, troca de contexto e preempção? — IMPLEMENTADO
 
 - **Escalonamento** é a política que escolhe o próximo PID; aqui,
   round-robin.
@@ -481,11 +478,9 @@ as cópias inativas ficam no HD.
 - **Preempção** é retirar a CPU de um processo sem ele terminar,
   normalmente por interrupção de timer.
 
-Na Fase 1 há retorno cooperativo no `HLT`, mas não preempção. Na Fase 2 o
-timer contará apenas instruções concluídas em modo usuário. Ele não deve
-interromper o kernel nem uma transferência atômica do HD.
+Na opção 1, com um processo só, o timer fica desligado e a volta ao menu é o `HLT`. Com mais de um pronto, o timer conta instruções concluídas em modo usuário. Ele não corre no kernel, na rotina de trap nem durante uma transferência do HD.
 
-#### 19. Por que a trap começa em Assembly e não em C-? — FASE 2
+#### 19. Por que a trap começa em Assembly e não em C-? — IMPLEMENTADO
 
 Uma interrupção pode ocorrer entre quaisquer instruções. Antes de executar
 código C-, é preciso preservar registradores sem usar esses mesmos
@@ -532,61 +527,31 @@ Ambas executam o fatorial carregado em 3072, porém a troca carrega em
 1536–2303 a janela correspondente ao PID. Assim, pilha, globais e
 registradores não se misturam.
 
-#### 22. Quais são as limitações de proteção de memória atuais? — PARCIAL
+#### 22. Quais são as limitações de proteção de memória atuais? — IMPLEMENTADO
 
-Hoje a separação é principalmente uma convenção do compilador. Não existe
-modo usuário, MMU nem bloqueio completo para um binário malformado acessar
-MMIO ou endereços do kernel. O alvo `os-user` impede isso no nível semântico,
-recusando os intrínsecos privilegiados, mas não protege contra código de
-máquina escrito manualmente.
-
-A Fase 2 adiciona modo usuário/privilegiado. Em modo usuário, `LW` e `SW`
-só alcançam a janela 1536–2303: fora dela a escrita é descartada e a
-leitura devolve 0, inclusive no MMIO. A IMEM não é gravável por instrução, e
-o HD só copia para a folha. Proteção contra todo binário malformado não é
-objetivo.
+Em modo usuário, `LW` e `SW` só alcançam a janela 1536–2303. Fora dela a escrita é descartada e a leitura devolve 0, inclusive no MMIO. A IMEM não é gravável por instrução, e o HD só copia para a folha, com base entre 3072 e 3584. Não há paginação nem MMU. O alvo `os-user` também recusa os intrínsecos privilegiados. Proteção contra todo binário malformado não é objetivo: um programa montado à mão ainda pode executar qualquer opcode que não seja acesso fora da janela.
 
 ### Gerenciador de E/S e drivers
 
-#### 23. `input()` e `output()` já são syscalls? — NÃO; FASE 2
+#### 23. `input()` e `output()` já são syscalls? — IMPLEMENTADO
 
-Atualmente o compilador gera diretamente os opcodes `IN` e `OUT`, e o
-processador acessa switches e sete segmentos em qualquer contexto. A CPU
-espera KEY[1], portanto as operações são bloqueantes, mas ainda não entram no
-kernel.
-
-O contrato futuro reutiliza os mesmos opcodes, sempre com o valor em `$v0`:
+O compilador continua emitindo os opcodes `IN` e `OUT`, sempre com o valor em `$v0`. Em modo usuário eles não tocam o periférico: viram trap (causas 3 e 4) e o kernel, em modo privilegiado, executa `input()` ou `output()`. KEY[1] é pedido uma vez só, pelo kernel.
 
 ```text
 modo usuário       -> IN/OUT gera trap (causa 3 ou 4) sem tocar o periférico
 modo privilegiado  -> IN/OUT acessa diretamente o periférico
 ```
 
-No IN, o kernel lê os switches e grava o valor na posição de `$v0` do
-contexto. No OUT, mostra o valor dessa posição. KEY[1] é pedido uma vez só,
-pelo kernel.
+No IN, o kernel lê os switches e grava o valor em `pctx[pid × 18 + 1]`. No OUT, mostra o valor dessa posição. O mesmo PID volta sem disco e sem reescrever `ctrl`, então o saldo do quantum permanece. Não há estado `BLOQUEADO`: a espera do KEY[1] para o kernel, o timer fica parado e os outros processos esperam essa rodada terminar o atendimento.
 
-O kernel atenderá a operação e despachará novamente o mesmo PID, preservando
-o saldo do quantum. Portanto, dizer que E/S já está modularizada por syscall
-seria incorreto; hoje há apenas os opcodes e a interface bloqueante.
-
-Como não há estado de processo `BLOQUEADO` nem outro processo despachável, a
-espera por KEY[1] paralisa a máquina inteira. No desenho futuro, `IN` e `OUT`
-continuarão bloqueantes para simplificar o projeto: o timer fica parado em
-modo privilegiado, o kernel atende a operação e retoma o mesmo PID.
-
-#### 24. Qual é a diferença entre interrupção, trap e syscall neste projeto? — FASE 2
+#### 24. Qual é a diferença entre interrupção, trap e syscall neste projeto? — IMPLEMENTADO
 
 Interrupção é um evento externo/assíncrono, como o fim do quantum. Trap é a
 transferência controlada para código privilegiado causada por um evento da
 execução, como `HLT`, `IN` ou `OUT`. Syscall é uma solicitação intencional de
-serviço do SO; aqui, `IN` e `OUT` de usuário funcionarão como syscalls por
-meio de traps.
+serviço do SO; aqui, `IN` e `OUT` de usuário são syscalls por meio de traps.
 
-As causas planejadas devem ser registradas para que o kernel saiba se deve
-terminar um processo, atender E/S ou apenas reenfileirá-lo após o quantum.
-O hardware já produz as quatro causas: 2 (`HLT`), 3 (`IN`), 4 (`OUT`) e
-5 (timer). A opção 1 atende as três primeiras.
+O hardware grava a causa em 4089: 2 (`HLT`), 3 (`IN`), 4 (`OUT`) e 5 (timer). A causa 1 fica reservada. O kernel termina o processo, atende a E/S ou segue a busca, conforme esse número. A opção 1, com um processo só, deixa o timer desligado e por isso só vê as causas 2, 3 e 4.
 
 ### Gerenciador de arquivos
 
