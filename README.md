@@ -36,7 +36,8 @@ so/
 ```
 
 Os testes desta etapa ficam no repositório do processador: `tb_lcd`,
-`tb_hd_map`, `tb_hd_stall`, `tb_menu` e `tb_trap`. Todos passam no
+`tb_hd_map`, `tb_hd_stall`, `tb_menu`, `tb_trap`, `tb_exec`, `tb_borda`,
+`tb_dez`, `tb_fase3`, `tb_uso` e `tb_falta`. Todos passam no
 Icarus. O `tb_menu` carrega `processador/so.txt`, a imagem de reset, então
 `src/so.txt` e essa imagem precisam ser regenerados depois de qualquer
 mudança em `so.cms`.
@@ -59,7 +60,7 @@ A gestão de processos pesa mais na nota, então a execução e o escalonamento 
 - [x] HD simulado em Verilog (`hd_sim.v`), integrado no top-level
 - [x] Memória de instrução gravável (`inst_mem_rw.v`), integrada no top-level
 - [x] LCD com mensagens fixas (`display_ctx` no endereço 4091)
-- [x] Sem BIOS: o reset busca `so.txt` na IMEM (kernel nas palavras 0–1768, NOP em 1769–3070 e `J 3071` na palavra 3071; 3072–4095 em zero)
+- [x] Sem BIOS: o reset busca `so.txt` na IMEM (kernel nas palavras 0–3063, NOP em 3064–3070 e `J 3071` na palavra 3071; 3072–4095 em zero)
 - [x] Remontar `hd_image.txt` (catálogo no setor 0, executáveis em trios a partir de `1 + 3×posição`, janelas a partir de `31 + 3×PID`)
 
 ### Fase 1 — Execução individual
@@ -104,13 +105,18 @@ O usuário escolhe N programas e o SO os executa com interrupção por quantum. 
 - [x] Duas instâncias do mesmo executável compartilham o trio de código e preservam dados e registradores distintos
 
 ### Fase 3 — CRUD de arquivos
-- [ ] Criar, renomear, mover e excluir programas no catálogo do HD
+- [x] Contrato fechado: sem criar binário na placa; opções 1 e 2 só caminham; a opção 3 grava o setor 0
+- [x] Telas novas no LCD: ações 9–11, palavras 12–13, pastas 20–28 e programas 40–50
+- [x] O arranque publica ativo, slot, ID, tamanho, palavra e as oito pastas
+- [x] Opções 1, 2 e 3 caminham
+- [x] Apagar programa: SIM zera o ativo, o trio e o ID ficam, a linha some
+- [x] Mover programa, renomear programa e pasta, criar e apagar pasta
 
 ## Como compilar
 
 `processador/so.txt` é a imagem de reset, com 4096 palavras. O Quartus a lê,
 junto com `hd_image.txt`, do diretório do processador (`MISC_FILE` no
-`.qsf`). O kernel compilado ocupa as palavras 0–1768. As palavras 1769–3070
+`.qsf`). O kernel compilado ocupa as palavras 0–3063. As palavras 3064–3070
 são NOP, a palavra 3071 é `J 3071` e 3072–4095 continuam zero. Não há
 supervisor separado: na fase 2, a rotina de trap fica no início do kernel. Os padrões de síntese são `CPU_DIV` 5000, `BTN_STABLE`
 1000000 e os tempos reais do LCD. O `tb_menu` encurta isso só na simulação.
@@ -146,14 +152,25 @@ KEY[3] avança e KEY[2] recua, com volta, só quando a tela tem mais de um item 
 | 6 | 10 | `PROG` | `>`, quatro dígitos do identificador e o nome do índice |
 | 7 | 10 | `QUANTOS` | `>01` a `>10`, iguais ao índice mais um |
 | 8 | 1 | `ARQUIVOS` | `FASE 3` |
+| 9 | 3 | `PROG` | `>MOVER`, `>RENOME` ou `>APAGA`; a seta é a escolha |
+| 10 | 3 | `PASTA` | `>ENTRA`, `>RENOME` ou `>APAGA`; a seta é a escolha |
+| 11 | 2 | `CONFIRMA` | `>SIM` ou `>NAO`; a seta é a escolha |
+| 12 | 10 | `NOME` | `>` e a palavra AREA…SORT do índice da seta; o ID da escrita é ignorado |
+| 13 | 8 | `NOME` | `>` e a palavra LAB…EXTRA do índice da seta; o ID da escrita é ignorado |
+| 20–28 | modo − 19 | `PASTA` | a linha vem do tipo e do ID da última escrita, não da seta |
+| 40–50 | modo − 39 | `PROG` | a linha vem do tipo e do ID da última escrita, não da seta |
 
-Os nomes, na ordem do índice, são AREA, BUSCA, FAT, FIB, GCD, MEDIA, PRIMO, POT, DIG e SORT. Os dígitos vêm do identificador lido no setor 0: 1 a 10, primeiro LBA `1 + 3×posição`, na mesma ordem.
+O modo 3 não muda: quatro dígitos do ID do programa e o PID. A palavra da tela não entra nessa escrita, porque `lcdshow` só leva três campos e a rodada continua lendo o ID.
 
-No `so.cms`, o arranque lê o setor 0 para o buffer 1280 e publica a lista. A primeira opção lista um programa e entra na mesma rodada da segunda, com N = 1. A segunda pergunta quantos programas, guarda os IDs e só então chama `find_program`: se algum ID não existe, a tela é ERR e nenhum PCB é criado. No sucesso, `begin_round` zera a tabela, cria os PIDs 0 a N−1 e despacha em round-robin. A troca grava a janela de quem sai em `31 + 3×PID` quando a folha não está vazia, carrega o trio de quem entra e, no primeiro despacho daquele PID, a janela zerada dos setores 61–63. `ctrl` vale 3 com mais de um pronto e 2 com um só; a fila vazia escreve 0 e volta ao menu, sem `SW` em 4088. IN e OUT gravam ou leem `pctx[pid × 18 + 1]` e retomam o mesmo PID sem disco. A terceira opção avisa que arquivos ficam para a fase 3. O menu não chama `input()` nem `output()`: as duas instruções também esperam KEY[1], e o aperto que solta um `IN` não confirma o menu.
+Nos modos 20–28 e 40–50 o terceiro campo é o tipo da linha: 0 VOLTA, 1 RAIZ, 2 pasta, 3 programa, 4 CRIAR. No tipo 2 o ID é o índice da palavra da pasta. No tipo 3 o ID é o índice da palavra do programa, não o ID numérico. A quantidade de itens é o modo menos 19 ou menos 39, então duas telas com a mesma quantidade de linhas usam modos diferentes e a seta zera na troca. Reescrever o mesmo modo conserva a seta.
+
+As palavras de programa, na ordem do índice, são AREA, BUSCA, FAT, FIB, GCD, MEDIA, PRIMO, POT, DIG e SORT. As de pasta são LAB, AULA, PROVA, NOTA, DISCO, TEMP, GRUPO e EXTRA. O índice 0 de pasta desenha LAB; a raiz não usa esse índice: o tipo 1 desenha RAIZ. O modo 6 continua no Verilog e o kernel não o chama.
+
+No `so.cms`, o arranque lê o setor 0 para o buffer 1280 e publica ativo, slot, ID, tamanho, palavra do programa e as oito pastas. A primeira opção entra na raiz, confirma o programa e segue a mesma rodada da segunda, com N = 1. A segunda pergunta quantos programas. Cada escolha abre de novo a tela das pastas. VOLTA, na lista de programas, só sobe e não entra na contagem. Os IDs ficam guardados e só então o kernel chama `find_program`: se algum ID não existe, a tela é ERR e nenhum PCB é criado. No sucesso, `begin_round` zera a tabela, cria os PIDs 0 a N−1 e despacha em round-robin. A troca grava a janela de quem sai em `31 + 3×PID` quando a folha não está vazia, carrega o trio de quem entra e, no primeiro despacho daquele PID, a janela zerada dos setores 61–63. `ctrl` vale 3 com mais de um pronto e 2 com um só; a fila vazia escreve 0 e volta ao menu, sem `SW` em 4088. IN e OUT gravam ou leem `pctx[pid × 18 + 1]` e retomam o mesmo PID sem disco. A terceira opção caminha pelas mesmas telas, com a linha CRIAR no fim das pastas. Apagar um programa pede SIM, relê o setor 0, zera só o ativo, grava e só então publica. NAO não grava. Mover troca só o slot. Renomear troca só o índice da palavra. Criar pasta grava o ativo e a palavra no mesmo setor. Apagar pasta vazia zera o ativo; pasta com programa mostra ERR e não grava. O menu não chama `input()` nem `output()`: as duas instruções também esperam KEY[1], e o aperto que solta um `IN` não confirma o menu.
 
 O sete segmentos continua sendo a saída de `OUT`. O `tb_menu` executa a área, com dois `IN` e o `OUT` de base×altura/2, volta ao menu com `$gp` 0 e carrega um segundo setor na folha. Os códigos 10, 11, 41, 42, 51, 111, 800 e 900 eram o menu antigo, feito com switches. O menu do LCD não os mostra.
 
-O compilador expõe `lcdshow(modo, id, pid)`, `lcdack()` e `lcdsel()`. `loadHD`, `storeHD` e `loadROM` usam 4092 a 4095 e devolvem 0 quando `hd_status` é done e 1 quando é erro ou idle. 1020 a 1023 não é o disco. `mem_read(addr)` e `mem_write(addr, valor)` leem e escrevem uma palavra com o endereço no registrador. `void dispatch()` grava os 17 registradores do kernel em 1043–1059 e entra em `_resume`, que carrega o contexto de 1024–1041 e desce para usuário; a próxima trap passa por `_trap`, que salva o contexto no mesmo lugar e volta para depois do `dispatch()`. O alvo `os-user` recusa HD, LCD, `dispatch`, `mem_read` e `mem_write`. Os dez PCBs e o round-robin da opção 2 estão no kernel. O CRUD continua pendente.
+O compilador expõe `lcdshow(modo, id, pid)`, `lcdack()` e `lcdsel()`. `loadHD`, `storeHD` e `loadROM` usam 4092 a 4095 e devolvem 0 quando `hd_status` é done e 1 quando é erro ou idle. 1020 a 1023 não é o disco. `mem_read(addr)` e `mem_write(addr, valor)` leem e escrevem uma palavra com o endereço no registrador. `void dispatch()` grava os 17 registradores do kernel em 1043–1059 e entra em `_resume`, que carrega o contexto de 1024–1041 e desce para usuário; a próxima trap passa por `_trap`, que salva o contexto no mesmo lugar e volta para depois do `dispatch()`. O alvo `os-user` recusa HD, LCD, `dispatch`, `mem_read` e `mem_write`. Os dez PCBs e o round-robin da opção 2 estão no kernel. A opção 3 grava mover, renomear, criar e apagar pasta. A síntese na FPGA continua pendente.
 
 ## FAQ para apresentação
 
@@ -561,8 +578,10 @@ O hardware grava a causa em 4089: 2 (`HLT`), 3 (`IN`), 4 (`OUT`) e 5 (timer). A 
 
 ```text
 palavras 0–3    assinatura, versão e capacidades
-palavras 4–19   8 diretórios, 2 palavras cada
-palavras 20–83  16 arquivos, 4 palavras cada
+palavras 4–19   8 diretórios: ativo e índice da palavra (0–7)
+palavras 20–83  16 arquivos: ativo, slot, ID e tamanho
+palavras 84–93  índice da palavra de cada programa nas posições 0–9
+palavras 94–99  zero; as posições 10–15 não têm palavra
 ```
 
 Cada arquivo guarda ativo, diretório, ID e tamanho. Sua posição determina o
@@ -571,26 +590,31 @@ executável ocupa três setores, no máximo 768 palavras. O kernel só publica
 as posições 0–9; uma entrada ativa em 10–15 faz o arranque recusar o
 diretório, porque esse trio colidiria com a janela do PID 0.
 
+A imagem nasce com as palavras 84–93 valendo 0 a 9, AREA até SORT. O
+`reset_tests.sh` regrava esses dez valores. O nome guardado da raiz é 0 e
+não é a palavra LAB: a tela da raiz é o tipo RAIZ. Zero no nome guardado
+não significa cancelar.
+
 O setor 0 existe em `hd_image.txt` e o arranque o lê para o buffer 1280.
 `load_catalog` confere a assinatura `20261013` e a versão 1 e copia o ID e
-o LBA calculado. O tamanho permanece no setor 0. Gravar o diretório de volta
-continua sendo Fase 3.
+o LBA calculado. Também publica o slot, o tamanho, a palavra do programa
+e as oito pastas. Apagar programa grava só o ativo desse lugar. Mover grava só o slot, renomear grava só o índice da palavra, e criar pasta grava o ativo e a palavra juntos.
 
 #### 26. Como funcionarão criar, renomear, mover e excluir? — FASE 3
 
-- **Criar/importar**: reservar uma entrada e um setor livre; a forma de
-  importar um novo executável pronto ainda está em aberto.
-- **Renomear**: alterar apenas o ID/nome nos metadados.
-- **Mover**: trocar o slot de diretório da entrada.
-- **Excluir**: zerar o campo ativo, sem compactar as entradas.
+A placa não cria programa e não copia setores de código. Binário novo só
+entra pelo `hd_image.txt` no computador. As opções 1 e 2 só caminham e
+escolhem. Só a opção 3 grava o setor 0.
 
-O kernel não tem rotina de exclusão. Compactar as entradas mudaria o setor
-associado a cada posição, então a fase 3 só zera o campo ativo.
+- **Criar pasta**: um slot livre de 1 a 7 e uma das oito palavras. A oitava pasta ativa além da raiz é ERR, sem gravar.
+- **Renomear**: troca o índice da palavra. O ID do programa e o slot não mudam. A raiz não se renomeia.
+- **Mover**: troca só o slot do programa. A posição e o LBA ficam.
+- **Excluir programa**: zera o ativo, esconde a linha e deixa o trio no disco. Não há menu de restaurar. KEY[0] não recarrega o HD; a imagem original volta ao reconfigurar a FPGA.
+- **Excluir pasta**: se houver programa ativo nela, a tela é ERR e o disco não muda. A raiz não se exclui.
 
-Para persistência segura, o kernel montará um catálogo candidato no buffer
-1280–1535, gravará o setor inteiro com `storeHD(0, 1280)` e somente então
-publicará a mudança em RAM. Isso evita deixar metade dos metadados antigos e
-metade novos.
+SIM e NAO só aparecem antes de excluir. Criar, renomear e mover confirmam na seta. A tela de palavra abre na primeira, porque a troca de modo zera a seta; confirmar sem andar grava o índice 0.
+
+Antes de gravar, o kernel lê o setor 0 inteiro para 1280, altera só as palavras mudadas e chama `storeHD(0, 1280)`. Com status 0, republica os vetores. Sem a leitura prévia, a gravação apaga o resto do setor. NAO e ERR não chamam `storeHD`. As palavras 0–83 não mudam de lugar e a versão continua 1. Apagar programa zera o ativo. Mover escreve o slot, renomear o índice da palavra, criar pasta o ativo e a palavra, e apagar pasta vazia o ativo dela.
 
 ### Decisões de arquitetura
 

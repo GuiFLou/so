@@ -12,12 +12,27 @@
 
 /* ----------------------------------------------------------------
  * Catalogo publicado a partir do setor 0.
- * A opcao 1 usa o ID e o primeiro LBA. O tamanho fica no disco.
+ * Lugar 0 a 9: ativo, slot, ID, tamanho, palavra e primeiro LBA.
+ * Pastas 0 a 7: ativo e palavra. A raiz guarda 0 e a tela desenha RAIZ.
+ * A opcao 1 usa o ID. O LBA e 1 + 3×lugar.
  * ---------------------------------------------------------------- */
 
+int cat_on[10];
+int cat_slot[10];
 int cat_id[10];
+int cat_size[10];
+int cat_word[10];
 int cat_sector[10];
 int cat_count;
+
+int dir_on[8];
+int dir_name[8];
+
+/* Linha desenhada. row_arg e o slot ou o ID. row_draw e o indice da palavra. */
+int row_kind[12];
+int row_arg[12];
+int row_draw[12];
+int row_n;
 
 /* Dez PCBs. O PID é o índice. 0 livre, 1 pronto. pseen marca o primeiro
  * despacho, que carrega a janela zerada. O contexto é pctx[pid * 18 + k]. */
@@ -37,14 +52,24 @@ void init_catalog(void)
     int i;
     i = 0;
     while (i < 10) {
+        cat_on[i] = 0;
+        cat_slot[i] = 0;
         cat_id[i] = 0;
+        cat_size[i] = 0;
+        cat_word[i] = 0;
         cat_sector[i] = 0;
+        i = i + 1;
+    }
+    i = 0;
+    while (i < 8) {
+        dir_on[i] = 0;
+        dir_name[i] = 0;
         i = i + 1;
     }
     cat_count = 0;
 }
 
-/* IDs e o primeiro LBA de cada trio, lidos do setor 0. */
+/* Le o setor 0. So troca os vetores publicados depois que o setor passa. */
 int load_catalog(void)
 {
     int st;
@@ -53,7 +78,6 @@ int load_catalog(void)
     int n;
     int sig;
 
-    init_catalog();
     st = loadHD(0, 1280);
     if (st != 0) return 0 - 1;
     sig = 2473 * 8191;
@@ -62,20 +86,31 @@ int load_catalog(void)
     if (mem_read(1281) != 1) return 0 - 1;
     if (mem_read(1282) != 8) return 0 - 1;
     if (mem_read(1283) != 16) return 0 - 1;
+    pos = 10;
+    while (pos < 16) {
+        base = 1280 + 20 + (4 * pos);
+        if (mem_read(base) != 0) return 0 - 1;
+        pos = pos + 1;
+    }
+    init_catalog();
+    pos = 0;
+    while (pos < 8) {
+        base = 1280 + 4 + (2 * pos);
+        dir_on[pos] = mem_read(base);
+        dir_name[pos] = mem_read(base + 1);
+        pos = pos + 1;
+    }
     pos = 0;
     n = 0;
     while (pos < 10) {
         base = 1280 + 20 + (4 * pos);
-        if (mem_read(base) != 0) {
-            cat_id[n] = mem_read(base + 2);
-            cat_sector[n] = 1 + (3 * pos);
-            n = n + 1;
-        }
-        pos = pos + 1;
-    }
-    while (pos < 16) {
-        base = 1280 + 20 + (4 * pos);
-        if (mem_read(base) != 0) return 0 - 1;
+        cat_on[pos] = mem_read(base);
+        cat_slot[pos] = mem_read(base + 1);
+        cat_id[pos] = mem_read(base + 2);
+        cat_size[pos] = mem_read(base + 3);
+        cat_word[pos] = mem_read(1280 + 84 + pos);
+        cat_sector[pos] = 1 + (3 * pos);
+        if (cat_on[pos] != 0) n = n + 1;
         pos = pos + 1;
     }
     cat_count = n;
@@ -86,8 +121,10 @@ int find_program(int id)
 {
     int i;
     i = 0;
-    while (i < cat_count) {
-        if (cat_id[i] == id) return i;
+    while (i < 10) {
+        if (cat_on[i] != 0) {
+            if (cat_id[i] == id) return i;
+        }
         i = i + 1;
     }
     return 0 - 1;
@@ -112,27 +149,66 @@ int wait_choice(void)
     return lcdsel();
 }
 
-/* fresh=1 entra na lista e o hardware zera o indice. fresh=0 continua
- * no item atual e so apaga o ack, para o proximo Enter valer. */
-int choose_program(int fresh)
+/* Pastas ativas. making=1 acrescenta CRIAR no fim. A raiz e sempre a linha 0. */
+void fill_dirs(int making)
+{
+    int d;
+
+    row_kind[0] = 1;
+    row_arg[0] = 0;
+    row_draw[0] = 0;
+    row_n = 1;
+    d = 1;
+    while (d < 8) {
+        if (dir_on[d] != 0) {
+            row_kind[row_n] = 2;
+            row_arg[row_n] = d;
+            row_draw[row_n] = dir_name[d];
+            row_n = row_n + 1;
+        }
+        d = d + 1;
+    }
+    if (making == 1) {
+        row_kind[row_n] = 4;
+        row_arg[row_n] = 0;
+        row_draw[row_n] = 0;
+        row_n = row_n + 1;
+    }
+}
+
+/* VOLTA e os programas ativos daquele slot. */
+void fill_progs(int slot)
+{
+    int p;
+
+    row_kind[0] = 0;
+    row_arg[0] = 0;
+    row_draw[0] = 0;
+    row_n = 1;
+    p = 0;
+    while (p < 10) {
+        if (cat_on[p] != 0) {
+            if (cat_slot[p] == slot) {
+                row_kind[row_n] = 3;
+                row_arg[row_n] = cat_id[p];
+                row_draw[row_n] = cat_word[p];
+                row_n = row_n + 1;
+            }
+        }
+        p = p + 1;
+    }
+}
+
+/* A seta so zera quando o modo muda. O redesenho repete o modo. */
+int walk_screen(int mode)
 {
     int shown;
     int s;
     int a;
-    int id;
     int ready;
 
-    if (fresh == 1) {
-        id = cat_id[0];
-        lcdshow(6, id, 0);
-        shown = 0;
-    } else {
-        s = lcdsel();
-        id = cat_id[s];
-        lcdshow(6, id, 0);
-        shown = s;
-    }
-
+    lcdshow(mode, row_draw[0], row_kind[0]);
+    shown = 0;
     a = 0;
     while (a == 0) {
         a = lcdack();
@@ -141,21 +217,237 @@ int choose_program(int fresh)
             if (s != shown) {
                 ready = lcdack();
                 if (ready == 0) {
-                    id = cat_id[s];
-                    lcdshow(6, id, 0);
+                    lcdshow(mode, row_draw[s], row_kind[s]);
                     shown = s;
                 }
             }
         }
     }
     s = lcdsel();
-    return cat_id[s];
+    return s;
+}
+
+/* 0 e VOLTA. Um ID de programa e sempre maior que zero. */
+int pick_in_slot(int slot)
+{
+    int mode;
+    int s;
+
+    fill_progs(slot);
+    mode = 39 + row_n;
+    s = walk_screen(mode);
+    if (row_kind[s] == 3) return row_arg[s];
+    return 0;
+}
+
+/* Cada chamada abre a primeira tela. VOLTA nao devolve ID. */
+int choose_program(void)
+{
+    int mode;
+    int s;
+    int id;
+    int slot;
+
+    while (1 == 1) {
+        fill_dirs(0);
+        mode = 19 + row_n;
+        s = walk_screen(mode);
+        if (row_kind[s] == 1) slot = 0;
+        else slot = row_arg[s];
+        id = pick_in_slot(slot);
+        if (id != 0) return id;
+    }
 }
 
 void show_error(void)
 {
     lcdshow(5, 0, 0);
     wait_choice();
+}
+
+int dir_busy(int slot)
+{
+    int p;
+
+    p = 0;
+    while (p < 10) {
+        if (cat_on[p] != 0) {
+            if (cat_slot[p] == slot) return 1;
+        }
+        p = p + 1;
+    }
+    return 0;
+}
+
+int free_slot(void)
+{
+    int d;
+
+    d = 1;
+    while (d < 8) {
+        if (dir_on[d] == 0) return d;
+        d = d + 1;
+    }
+    return 0;
+}
+
+/* 1 apaga programa, 2 move, 3 renomeia programa, 4 renomeia pasta,
+ * 5 apaga pasta, 6 cria pasta. A raiz e a pasta cheia voltam antes do disco. */
+int edit(int op, int x, int y)
+{
+    int place;
+    int st;
+    int addr;
+    int val;
+
+    st = 0;
+    place = 0;
+    if (op < 4) {
+        place = find_program(x);
+        if (place == 0 - 1) st = 0 - 1;
+    } else {
+        if (op == 6) {
+            place = free_slot();
+            if (place == 0) st = 0 - 1;
+        } else {
+            if (x == 0) st = 0 - 1;
+            else {
+                if (dir_on[x] == 0) st = 0 - 1;
+                else {
+                    if (op == 5) {
+                        if (dir_busy(x) != 0) st = 0 - 1;
+                    }
+                    place = x;
+                }
+            }
+        }
+    }
+    if (st == 0) {
+        st = loadHD(0, 1280);
+        if (st == 0) {
+            val = y;
+            if (op == 1) {
+                addr = 1280 + 20 + (4 * place);
+                val = 0;
+            }
+            if (op == 2) addr = 1280 + 21 + (4 * place);
+            if (op == 3) addr = 1280 + 84 + place;
+            if (op == 4) addr = 1280 + 5 + (2 * place);
+            if (op == 5) {
+                addr = 1280 + 4 + (2 * place);
+                val = 0;
+            }
+            if (op == 6) {
+                addr = 1280 + 4 + (2 * place);
+                mem_write(addr, 1);
+                addr = addr + 1;
+                val = x;
+            }
+            mem_write(addr, val);
+            st = storeHD(0, 1280);
+            if (st == 0) st = load_catalog();
+            else st = 0 - 1;
+        } else st = 0 - 1;
+    }
+    return st;
+}
+
+void act_program(int id)
+{
+    int s;
+    int word;
+    int slot;
+    int mode;
+    int st;
+
+    lcdshow(9, 0, 0);
+    s = wait_choice();
+    st = 0;
+    if (s == 0) {
+        fill_dirs(0);
+        mode = 19 + row_n;
+        s = walk_screen(mode);
+        if (row_kind[s] == 1) slot = 0;
+        else slot = row_arg[s];
+        st = edit(2, id, slot);
+    } else {
+        if (s == 1) lcdshow(12, 0, 0);
+        else lcdshow(11, 0, 0);
+        word = wait_choice();
+        if (s == 1) st = edit(3, id, word);
+        else {
+            if (word == 0) st = edit(1, id, 0);
+        }
+    }
+    if (st != 0) show_error();
+}
+
+void act_folder(int slot)
+{
+    int s;
+    int word;
+    int id;
+    int st;
+
+    lcdshow(10, 0, 0);
+    s = wait_choice();
+    if (s == 0) {
+        id = pick_in_slot(slot);
+        if (id != 0) act_program(id);
+    } else {
+        if (s == 1) {
+            lcdshow(13, 0, 0);
+            word = wait_choice();
+            st = edit(4, slot, word);
+            if (st != 0) show_error();
+        } else {
+            if (s == 2) {
+                if (dir_busy(slot) != 0) show_error();
+                else {
+                    lcdshow(11, 0, 0);
+                    s = wait_choice();
+                    if (s == 0) {
+                        st = edit(5, slot, 0);
+                        if (st != 0) show_error();
+                    }
+                }
+            }
+        }
+    }
+}
+
+/* RAIZ so entra. CRIAR, mover, renomear e apagar gravam uma palavra, ou duas na pasta nova. */
+void browse(void)
+{
+    int mode;
+    int s;
+    int id;
+    int slot;
+    int word;
+    int st;
+
+    while (1 == 1) {
+        fill_dirs(1);
+        mode = 19 + row_n;
+        s = walk_screen(mode);
+        if (row_kind[s] == 4) {
+            if (free_slot() == 0) show_error();
+            else {
+                lcdshow(13, 0, 0);
+                word = wait_choice();
+                st = edit(6, word, 0);
+                if (st != 0) show_error();
+            }
+        } else {
+            if (row_kind[s] == 1) {
+                id = pick_in_slot(0);
+                if (id != 0) act_program(id);
+            } else {
+                slot = row_arg[s];
+                act_folder(slot);
+            }
+        }
+    }
 }
 
 int load_window(int sector)
@@ -383,7 +675,6 @@ void menu(void)
     int op;
     int n;
     int i;
-    int fresh;
 
     lcdshow(2, 0, 0);
     wait_choice();
@@ -392,7 +683,7 @@ void menu(void)
         lcdshow(1, 0, 0);
         op = wait_choice();
         if (op == 0) {
-            chosen[0] = choose_program(1);
+            chosen[0] = choose_program();
             begin_round(1);
         } else {
             if (op == 1) {
@@ -400,18 +691,14 @@ void menu(void)
                 n = wait_choice();
                 n = n + 1;
                 i = 0;
-                fresh = 1;
                 while (i < n) {
-                    chosen[i] = choose_program(fresh);
-                    fresh = 0;
+                    chosen[i] = choose_program();
                     i = i + 1;
                 }
                 begin_round(n);
             } else {
-                if (op == 2) {
-                    lcdshow(8, 0, 0);
-                    wait_choice();
-                }
+                if (op == 2)
+                    browse();
             }
         }
     }
@@ -423,7 +710,9 @@ void main(void)
 
     init_procs();
     st = load_catalog();
-    if (st != 0)
+    if (st != 0) {
         show_error();
+        return;
+    }
     menu();
 }
