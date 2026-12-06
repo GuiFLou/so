@@ -1,89 +1,90 @@
 # Instruções de slides — adaptações de hardware para o SO
 
-Este roteiro descreve a fronteira anterior à multitarefa: um programa na opção 1, com timer e troca de contexto ainda no contrato. O kernel atual já despacha até dez processos, com trap na palavra 3 e round-robin. A referência do que executa está no README e em `docs/CONTEXT.md`. Os selos abaixo não foram refeitos.
+Roteiro do sistema atual. O kernel despacha até dez processos, com trap na palavra 3, quantum de 50 e round-robin. A fase 2 está no Verilog e em `so/src/so.cms`. A opção 3 do catálogo grava o setor 0. A referência do que executa está no README e em `docs/CONTEXT.md`.
 
-Instruções para construir os slides. Cada bloco abaixo define um slide: o que entra nele, o contexto que o texto precisa carregar, a adaptação e a estratégia. O que está marcado como implementado inclui o trecho de código que comprova. Não completar lacuna com mecanismo que não está neste arquivo.
+Os mecanismos marcados como implementados estão no código e passam em simulação. A execução na placa não foi feita. Em `processador/output_files/` há só `Processador_GUI_MIPS.sof` (2 dez 2026, 19:19:03, 3541771 bytes) e não há `.rpt`. Não afirmar que o fit inferiu M9K.
+
+Instruções para construir os slides. Cada bloco abaixo define um slide: o que entra nele, o contexto que o texto precisa carregar, a adaptação e a estratégia. Trecho de código só entra se estiver neste roteiro, copiado do comportamento atual. Não completar lacuna com mecanismo que o código não tem.
 
 Assunto dos slides, e só esse:
 
-1. BIOS, HD emulado e comunicação entre os componentes.
+1. Boot, HD emulado e comunicação entre os componentes.
 2. Interrupções, temporizadores, pilhas e troca de contexto.
 
-Os quatro gerenciadores (processos, memória, E/S, arquivos) entram como o motivo de cada adaptação, no slide em que ela aparece. Não criar slides de paginação, CRUD ou syscall.
+Os quatro gerenciadores (processos, memória, E/S, arquivos) entram como o motivo de cada adaptação, no slide em que ela aparece. Não criar slide de paginação. O catálogo cabe só no fecho, em três linhas, sem virar manual de CRUD.
 
 ## 1. Regras de construção
 
-Um mecanismo por slide. No corpo do slide: mapa, tabela curta ou trecho de código. A nota de contexto é a fonte do texto; ela não vai inteira para o slide. O título nomeia o mecanismo. O selo fica visível.
+Um mecanismo por slide. No corpo do slide: mapa, tabela curta ou trecho de código deste roteiro. A nota de contexto é a fonte do texto; ela não vai inteira para o slide. O título nomeia o mecanismo. O selo fica visível.
 
-O primeiro slide junta o pedido e o que o código já executa: um programa sai do HD, roda na folha e o `HLT` devolve o menu. O último slide repete a fronteira: Fase 1 em simulação; timer, interrupção e troca preemptiva são o contrato da Fase 2.
+O primeiro slide junta o pedido e o que o código executa em simulação. O último separa isso da placa.
 
-Três selos, no canto de cada slide:
+Dois selos:
 
-- **Implementado** — há código integrado e teste.
-- **Parcial** — o pedaço existe, o gerenciador ainda não fecha.
-- **Planejado** — decisão já tomada, sem módulo nem chamada no caminho do menu.
+- **Implementado** — o mecanismo está no código e na simulação.
+- A execução na placa não foi feita. Esse aviso fica no primeiro slide e no fecho. Não rebaixa um mecanismo que já está no Verilog e no kernel.
 
-Texto no presente só com o selo Implementado. Planejado entra como “o desenho da Fase 2 é…”.
+Texto no presente para o que está implementado. A placa entra como “a execução na FPGA não foi feita”.
 
-Proibido escrever no slide, mesmo como “já está quase”:
+Ainda é falso, e não entra no slide:
 
 - que existe BIOS, autoteste ou carga do kernel a partir do HD no reset;
-- que `interrupt_timer`, modo privilegiado, supervisor em 3840 ou `ctrl` (4090) existem;
-- que `IN` e `OUT` são syscall;
-- que round-robin, `context_switch`, `save_context` ou `restore_context` participam da execução;
-- que há 10 PCBs ativos (o fonte tem 4, e o menu não os usa);
-- que a Fase 1 já rodou na placa (os testes `tb_menu`, `tb_retorno`, `tb_hd_map`, `tb_hd_stall` e `tb_lcd` passam no Icarus).
-
-`create_process` grava bases do mapa antigo (`512 + pid * 256` e `128 + pid * 512`). Não citar essas contas. A estratégia vigente é folha fixa em 3072 e janela fixa em 1536.
+- que o relatório do Quartus mostrou M9K, ou que a placa já rodou este mapa;
+- que a placa cria um binário de programa.
 
 ## 2. Sequência
 
 | # | Slide | Selo | Gerenciador que essa adaptação serve |
 |---|--------|------|--------------------------------------|
-| 1 | O que foi pedido e o que já roda | Implementado | visão |
+| 1 | O que foi pedido e o que o código executa | Implementado | visão |
 | 2 | Mapa que todas as adaptações compartilham | Implementado | memória |
 | 3 | Boot sem BIOS | Implementado | todos |
 | 4 | HD setorizado, não uma segunda RAM | Implementado | arquivos e memória |
 | 5 | Comunicação: MMIO, duas portas e DMA | Implementado | E/S e memória |
-| 6 | Caminho da opção 1 | Implementado | arquivos, memória, E/S |
+| 6 | Caminho de um programa até o `dispatch` | Implementado | arquivos, memória, E/S |
 | 7 | Pilha e frame, já no compilador | Implementado | processos e memória |
 | 8 | Duas pilhas e a janela do programa | Implementado | memória e processos |
-| 9 | Volta ao kernel: `runat`, `pc_load` e `HLT` | Implementado | processos |
-| 10 | O que essa volta salva e o que falta | Parcial | processos |
-| 11 | Interrupção e timer | Planejado | processos |
-| 12 | Troca preemptiva e o supervisor | Planejado | processos e memória |
-| 13 | Fecho: implementado e Fase 2 | — | fecho |
+| 9 | Trap na palavra 3 e `dispatch` | Implementado | processos e E/S |
+| 10 | Contexto de 18 palavras e dez PCBs | Implementado | processos |
+| 11 | Interrupção, timer e `ctrl` | Implementado | processos |
+| 12 | Troca preemptiva e a janela no HD | Implementado | processos e memória |
+| 13 | Fecho: simulação, placa e o setor 0 | — | fecho |
 
 ---
 
-### Slide 1 — O que foi pedido e o que já roda
+### Slide 1 — O que foi pedido e o que o código executa
 
-**Contexto.** O processador é um MIPS-Lite de ciclo único, Harvard, na DE2-115. O kernel também é C- (`so/src/so.cms`), compilado pelo compilador do projeto. Para esse SO caber na plataforma, o hardware deixou de ser uma ROM fixa com `HLT` final: a memória de instrução passou a ser gravável, apareceu um disco de setores e o `HLT` ganhou um retorno armado. Isso já executa um programa e volta ao menu. Interrupção por quantum, timer e troca de contexto preemptiva estão especificados e ainda não estão no núcleo.
+**Selo.** Implementado na simulação. A placa não foi executada.
 
-**No slide.** Três linhas: plataforma antes (ROM + `HLT` que congela) → plataforma agora (IMEM gravável, HD, retorno ao kernel) → ainda fora (timer, interrupção, supervisor).
+**Contexto.** O processador é um MIPS-Lite de ciclo único, Harvard, na DE2-115. O kernel também é C- (`so/src/so.cms`), compilado pelo compilador do projeto. A memória de instrução é gravável, o disco é setorizado e, em modo usuário, `HLT`, `IN`, `OUT` e o fim do quantum levam o PC à palavra 3. O menu dispara uma rodada de até dez processos. Isso está no Verilog e no kernel e é exercitado em simulação. A FPGA não foi executada com este mapa.
 
-**(a) Adaptação.** ROM de instrução somente leitura não recebe programa em tempo de execução. `HLT` que só congela o PC não devolve o controle ao kernel.
+**No slide.** Três linhas: plataforma antes (ROM + `HLT` que congela em privilegiado) → plataforma no código (IMEM gravável, HD, trap na palavra 3, timer, dez PCBs) → fora deste roteiro (execução na placa; `.sof` de 2 dez 2026 sem `.rpt`).
 
-**(b) Estratégia em uso.** Imagem de reset `processador/so.txt` com o kernel nas palavras 0–1334. Programa escolhido copiado para a folha 3072. `runat(3072)` arma a volta; o `HLT` do programa devolve o PC ao kernel.
+**(a) Adaptação.** ROM de instrução somente leitura não recebe programa em tempo de execução. `HLT` que só congela o PC não devolve o controle ao kernel quando o programa está em modo usuário.
+
+**(b) Estratégia em uso.** Imagem de reset `processador/so.txt`, 4096 palavras. O kernel compilado ocupa 0–3016 (3017 palavras). 3017–3070 são NOP, a palavra 3071 é `J 3071` e 3072–4095 ficam em zero. O programa escolhido entra na folha 3072. `dispatch()` desce para modo usuário; a trap devolve o PC à palavra 3.
 
 ---
 
 ### Slide 2 — Mapa que todas as adaptações compartilham
 
-**Contexto.** IMEM e RAM têm 4096 palavras de 32 bits. O endereço é de palavra: o PC soma 1, não 4. Código e dados nunca dividem o mesmo array. O kernel fica residente em 0–3071 para uma troca não precisar buscá-lo de novo. A folha 3072–3839 é a única região de código substituída. 3840–4095 está reservada ao supervisor e hoje está em zero. Na RAM, 0–1023 é do kernel, 1024–1279 é o mailbox (contexto), 1280–1535 é buffer de um setor, 1536–1791 é a janela de dados do programa, 4088–4095 é MMIO e não entra na RAM.
+**Selo.** Implementado.
+
+**Contexto.** IMEM e RAM têm 4096 palavras de 32 bits. O endereço é de palavra: o PC soma 1, não 4. Código e dados não dividem o mesmo array. O kernel fica residente para uma trap não precisar buscá-lo de novo. A folha 3072–3839 é a única região de código substituída. 3840–4095 fica em zero: não há supervisor separado, e a rotina de trap está no início do kernel. Na RAM, 0–1023 é do kernel, 1024–1279 é o mailbox, 1280–1535 é o buffer de um setor, 1536–2303 é a janela de dados, 2304–4087 está reservado e 4088–4095 é MMIO.
 
 **No slide.** O diagrama abaixo, sem tabela de registradores.
 
 ```text
-IMEM 0–3071 kernel | 3072–3839 folha | 3840–4095 supervisor (vazia)
+IMEM 0–3016 kernel | 3017–3070 NOP | 3071 J 3071
+     3072–3839 folha | 3840–4095 zero
 RAM  0–1023 kernel | 1024–1279 mailbox | 1280–1535 buffer
-     1536–1791 janela | 4088–4095 MMIO
+     1536–2303 janela | 4088–4095 MMIO
 HD   64 setores × 256 palavras
 ```
 
-**(a) Adaptação.** O núcleo antigo não tinha três regiões co-residentes nem faixa de periférico no topo da RAM.
+**(a) Adaptação.** O núcleo antigo não tinha três regiões co-residentes nem faixa de periférico no topo do mapa.
 
-**(b) Estratégia em uso.** Particionamento fixo. Todo programa enxerga `$gp = 1536` e código em 3072. Cópias inativas ficam no HD, não em várias janelas simultâneas. Não há MMU nem paginação.
+**(b) Estratégia em uso.** Particionamento fixo. Todo programa enxerga `$gp = 1536`, `$sp` inicial 2303 e código em 3072. Cópias inativas ficam no HD. Não há MMU nem paginação.
 
 ---
 
@@ -91,32 +92,41 @@ HD   64 setores × 256 palavras
 
 **Selo.** Implementado, pela ausência deliberada de BIOS.
 
-**Contexto.** O requisito original pedia BIOS: autoteste, achar o disco e copiar o SO para a memória. Em 21/09/2026 isso foi descartado por priorização. A configuração da FPGA já grava `so.txt` na IMEM. O reset põe o PC em 0 e o prólogo do kernel começa. `main` chama `seed_catalog`, `init_procs` e `menu`. KEY[0] zera PC, banco e CSRs; não relê IMEM, RAM nem HD. As funções `bios_selftest` e `bios_load_catalog` continuam no arquivo e não são chamadas. `bios_selftest` ainda tem um `output(111)`, que roubaria o KEY[1] do menu se alguém a ligasse. O catálogo que o menu usa é a tabela fixa `seed_catalog` (IDs 1–10, setores 20–29). O setor 0 do HD já tem o diretório (assinatura `20261013`), e o kernel ainda não o lê.
+**Contexto.** O requisito original pedia BIOS: autoteste, achar o disco e copiar o SO para a memória. Em 21/09/2026 isso foi descartado por priorização. A configuração da FPGA grava `so.txt` na IMEM. O reset põe o PC em 0 e o prólogo do kernel começa. `main` zera a tabela de processos e chama `load_catalog`. Se o setor 0 não passa na assinatura, na versão ou nas capacidades, `show_error` e o `main` retorna sem entrar no menu. KEY[0] zera PC, banco e CSRs; não relê IMEM, RAM nem HD.
 
 **(a) Adaptação.** Não houve módulo de BIOS. Houve imagem de reset no lugar do carregador.
 
-**(b) Estratégia em uso.** SO residente a partir do endereço 0. A carga de programa é por demanda, dentro da opção 1, não no boot.
+**(b) Estratégia em uso.** SO residente a partir do endereço 0. A carga de programa é por demanda, dentro da rodada, não no boot.
 
 ```c
-/* so/src/so.cms — main não chama bios_* */
+/* so/src/so.cms */
 void main(void)
 {
-    seed_catalog();
+    int st;
+
     init_procs();
+    st = load_catalog();
+    if (st != 0) {
+        show_error();
+        return;
+    }
     menu();
 }
 ```
 
 ```verilog
-/* processador/inst_mem_rw.v — a IMEM nasce com so.txt */
+/* processador/inst_mem_rw.v — a IMEM nasce com so.txt e lê na borda */
 initial begin
     for (i = 0; i < (1<<ADDR_W); i = i + 1)
         mem[i] = {DATA_W{1'b0}};
     $readmemb(FILENAME, mem);
 end
+
+always @(posedge clk)
+    rdata_a <= mem[addr_a];
 ```
 
-`FILENAME` padrão é `so.txt`. Palavra 3071 da imagem é `J 3071` (salto de guarda). 3072–4095 ficam em zero.
+`FILENAME` padrão é `so.txt`. A palavra 3071 da imagem de 4096 palavras é `J 3071`. 3072–4095 ficam em zero até a carga de um programa.
 
 ---
 
@@ -124,9 +134,9 @@ end
 
 **Selo.** Implementado. Módulo `processador/hd_sim.v`, integrado no top-level.
 
-**Contexto.** O gerenciador de arquivos e o swapping precisam de persistência com geometria de disco. O módulo declara 8 trilhas, 8 setores por trilha, 256 palavras por setor: 64 setores, 16.384 palavras. O software só vê o LBA, de 0 a 63. O endereço interno é `LBA * 256 + deslocamento`; trilha e setor na trilha não viram registradores. Cada comando move o setor inteiro. Estado em `hd_status`: 0 idle, 1 busy, 2 done, 3 erro. Setor, base ou comando inválidos vão a erro e não transferem. A imagem `hd_image.txt` entra por `$readmemb` na configuração. Setor 0 é o diretório. Setores 20–29 são os dez programas (`area_triangulo` até `sort`). Setores 36–45 são as janelas dos PIDs 0–9, hoje zeradas. Setores 1–12, cópia do kernel, ainda estão em NOP: o kernel que executa é o de `so.txt`, não uma carga do disco. Não existe comando IMEM→HD; código de programa não é gravado de volta.
+**Contexto.** O gerenciador de arquivos e o swapping precisam de persistência com geometria de disco. O módulo declara 8 trilhas, 8 setores por trilha, 256 palavras por setor: 64 setores, 16.384 palavras. O software só vê o LBA, de 0 a 63. O endereço interno é `LBA * 256 + deslocamento`. Cada comando move o setor inteiro. Estado em `hd_status`: 0 idle, 1 busy, 2 done, 3 erro. A imagem `hd_image.txt` entra por `$readmemb`. O setor 0 é o diretório. Os executáveis ocupam os LBAs 1–30, primeiro LBA `1 + 3×posição`. As janelas dos PIDs 0–9 ocupam 31–60, primeiro LBA `31 + 3×PID`. Os setores 61–63 são a janela limpa, sempre zero. O kernel que executa é o de `so.txt`, não uma carga do disco. Não existe comando IMEM→HD. O fonte declara `ramstyle = "M9K"` e lê o `storage` na borda. Sem `.rpt`, o slide não diz que a síntese inferiu M9K.
 
-**(a) Adaptação.** A plataforma não tinha disco. A RAM não serve: não tem setor, não sobrevive como imagem própria e não distingue comando, ocupado e erro.
+**(a) Adaptação.** A plataforma não tinha disco. A RAM não serve: não tem setor, não é a imagem `hd_image.txt` e não distingue comando, ocupado e erro.
 
 **(b) Estratégia em uso.** Quatro registradores MMIO, sem opcode novo na ISA.
 
@@ -137,16 +147,7 @@ end
 | 4094 | `hd_addr` | base na RAM ou na IMEM |
 | 4095 | `hd_status` | 0 idle, 1 busy, 2 done, 3 erro |
 
-```verilog
-/* processador/hd_sim.v */
-parameter TRACKS       = 8,
-parameter SPT          = 8,
-parameter SECTOR_SZ    = 256,
-...
-(* ramstyle = "M9K" *) reg [DATA_W-1:0] storage [0:TOTAL_WORDS-1];
-```
-
-Estratégia da Fase 3, ainda sem leitura no kernel: o catálogo candidato é montado no buffer 1280–1535, `storeHD(0, 1280)` grava o setor 0 inteiro, e só então os vetores da RAM são publicados. Excluir zera o campo ativo; a posição da entrada é o setor `20 + posição`, então compactar o vetor mudaria o setor.
+O kernel, numa alteração aceita do catálogo, lê o setor 0 para 1280, muda só as palavras da operação, grava com `storeHD(0, 1280)` e só então republica os vetores. A placa não cria binário nem copia setores de código.
 
 ---
 
@@ -154,11 +155,11 @@ Estratégia da Fase 3, ainda sem leitura no kernel: o catálogo candidato é mon
 
 **Selo.** Implementado.
 
-**Contexto.** “Sistema de comunicação” aqui é o contrato por onde os componentes se enxergam. A CPU busca instrução na porta A da IMEM e faz `LW`/`SW` na porta A da RAM, só até 4087. O HD usa a porta B das duas memórias e copia 256 palavras sem 256 pares de `LW`/`SW`. Enquanto a transferência não está idle, `cpu_freeze` corta a escrita da CPU e `cpu_stall` segura o PC; no ciclo da última palavra o PC avança uma vez. O top-level desvia os endereços 4088–4095 para registradores de periférico: 4088 `pc_load`, 4089 `cause`, 4090 `ctrl` (leitura 0, escrita descartada), 4091 LCD, 4092–4095 HD. O LCD não recebe string. O kernel grava modo, ID e PID em 4091; o `lcd_controller` desenha o texto fixo. A leitura devolve o índice do menu e o ack do KEY[1]. `IN` e `OUT` continuam opcodes: switches e sete segmentos, CPU parada até KEY[1]. Eles ainda não passam pelo kernel.
+**Contexto.** “Sistema de comunicação” aqui é o contrato por onde os componentes se enxergam. A CPU busca instrução na porta A da IMEM e faz `LW`/`SW` na porta A da RAM, só até 4087. As duas memórias e o HD leem na borda do clock, com `ramstyle = "M9K"` declarado em `inst_mem_rw.v`, `data_ram.v` e `hd_sim.v`. O HD usa a porta B e copia 256 palavras sem 256 pares de `LW`/`SW`. Enquanto a transferência não está idle, `cpu_freeze` corta a escrita da CPU e `cpu_stall` segura o PC; no ciclo da última palavra o PC avança uma vez. O top-level desvia 4088–4095 para periférico: 4088 `pc_load`, 4089 `cause`, 4090 `ctrl`, 4091 LCD, 4092–4095 HD. A escrita privilegiada em 4090 liga o timer no bit 0 e recarrega o saldo em 50 no bit 1. A leitura de 4090 devolve 0. Em modo usuário, `LW`/`SW` fora de 1536–2303 não alcançam o MMIO: a escrita é descartada e a leitura devolve 0. O LCD não recebe string. O kernel grava modo, ID e PID em 4091. Em modo usuário, `IN` e `OUT` não tocam o periférico: viram trap.
 
 **(a) Adaptação.** Uma memória de uma porta só não deixa o disco escrever instrução enquanto a CPU busca. Sem MMIO, disco e LCD exigiriam instrução nova. Sem stall, a CPU e o DMA escreveriam juntos.
 
-**(b) Estratégia em uso.** Harvard com porta B de DMA, mais MMIO no topo do mapa. O compilador transforma `loadHD`, `loadROM`, `storeHD`, `lcdshow`, `lcdack` e `lcdsel` em `SW`/`LW`. O alvo `os-user` recusa essas chamadas, então o programa de usuário não emite esse protocolo.
+**(b) Estratégia em uso.** Harvard com porta B de DMA, leitura síncrona e MMIO no topo do mapa. O compilador transforma `loadHD`, `loadROM`, `storeHD`, `lcdshow`, `lcdack` e `lcdsel` em `SW`/`LW`. O alvo `os-user` recusa essas chamadas.
 
 ```verilog
 /* processador/hd_sim.v */
@@ -167,68 +168,56 @@ assign cpu_stall  = (cpu_freeze && !retire) || accept;
 ```
 
 ```verilog
-/* processador/inst_mem_rw.v — porta A busca, porta B recebe o setor */
-assign rdata_a = mem[addr_a];
+/* processador/data_ram.v — leitura síncrona da porta A */
 always @(posedge clk) begin
-    if (we_b)
-        mem[addr_b] <= wdata_b;
+    if (we_a)
+        mem[addr_a] <= wdata_a;
+    rdata_a <= mem[addr_a];
 end
 ```
 
-```c
-/* compilador/asmgen.c — emitHdTransfer: setor, base, comando, espera busy */
-fprintf(o, "    sw   %s,%d($zero)\n", sectorReg, HD_SECTOR); /* 4093 */
-fprintf(o, "    sw   %s,%d($zero)\n", addrReg, HD_ADDR);     /* 4094 */
-fprintf(o, "    sw   %s,%d($zero)\n", cmdReg, HD_CMD);       /* 4092 */
-```
-
-`HD_CMD` é 4092, `HD_SECTOR` 4093, `HD_ADDR` 4094, `HD_STATUS` 4095. Comando 1, 2 ou 3 conforme `loadHD`, `loadROM` ou `storeHD`.
+`HD_CMD` é 4092, `HD_SECTOR` 4093, `HD_ADDR` 4094, `HD_STATUS` 4095. Comando 1, 2 ou 3 conforme `loadHD`, `loadROM` ou `storeHD`. O HD só aceita base de IMEM entre 3072 e 3584, então um setor não alcança o kernel.
 
 ---
 
-### Slide 6 — Caminho da opção 1
+### Slide 6 — Caminho de um programa até o `dispatch`
 
-**Selo.** Implementado. Teste integrado: `processador/tb_menu.v`, que carrega a imagem de reset.
+**Selo.** Implementado. O `tb_menu` carrega a imagem de reset.
 
-**Contexto.** O menu mostra boas-vindas e três opções no LCD. A opção 1 pede o programa, acha o setor na tabela e faz três passos: `loadHD(36, 1536)` traz a janela de dados do PID 0; `loadROM(cat_sector[idx], 3072)` traz o executável para a folha; `lcdshow(3, id, 0)` marca RUN; `runat(3072)` entra no programa. Se o HD não devolve done, a tela é ERR. A opção 2 deixa escolher quantidade e programas e em seguida mostra ERR, porque a preempção não existe. A opção 3 avisa que arquivos são a Fase 3. Esse fluxo é o gerenciador de arquivos só na leitura da imagem pronta, o de memória na troca da folha e da janela, e o de E/S no LCD. Não é multitarefa.
+**Contexto.** O menu mostra boas-vindas e três opções. A opção 1 é a rodada com N = 1. A opção 2 guarda os IDs e chama `find_program` em todos antes de criar qualquer PCB; um ID ausente mostra ERR e não cria nada. ID repetido é permitido. No sucesso, `begin_round` cria os PIDs e `switch_to` troca a folha quando o PID difere do ocupante. O primeiro despacho daquele PID carrega a janela dos setores 61–63. O LBA de código publicado por `load_catalog` é `1 + 3×posição`. A opção 3 grava o setor 0; o detalhe fica no fecho. Se o HD falha na troca, a rodada aborta, a tela é ERR e o menu volta.
 
-**(a) Adaptação.** O processador precisava aceitar escrita na IMEM a partir de 3072 e um desvio para esse endereço com volta marcada.
+**(a) Adaptação.** O processador precisava aceitar escrita na IMEM a partir de 3072 e um desvio para a folha que voltasse por trap.
 
-**(b) Estratégia em uso.** Carga explícita de um setor de código e um de dados, depois desvio. Sem preempção no meio.
+**(b) Estratégia em uso.** Carga de três setores de código e três de dados, depois `dispatch()`. Com um processo só, o kernel escreve `ctrl` 2 e o timer fica desligado.
 
 ```c
-/* so/src/so.cms — menu, opção 1 */
-st = loadHD(36, 1536);
-if (st == 0) {
-    st = loadROM(cat_sector[idx], 3072);
-    if (st == 0) {
-        lcdshow(3, id, 0);
-        runat(3072);
-    }
-}
+/* so/src/so.cms — load_catalog */
+cat_sector[pos] = 1 + (3 * pos);
+```
+
+```c
+/* so/src/so.cms — load_code */
+st = loadROM(sector, 3072);
+st = loadROM(sector + 1, 3328);
+st = loadROM(sector + 2, 3584);
 ```
 
 O encoder soma 3072 a cada `J` e `JAL` do alvo `os-user`, porque o salto é absoluto e o programa foi compilado como se começasse em zero. `BEQ` e `BNE` são relativos a `PC + 1` e não recebem essa base.
-
-```c
-/* compilador/encoder.c — applyUserBase */
-*address += 3072;
-```
 
 ---
 
 ### Slide 7 — Pilhas e frames
 
-**Selo.** Implementado no compilador e no banco. Não é a pilha de interrupção.
+**Selo.** Implementado no compilador e no banco. Esta é a pilha de chamada, distinta do mailbox da trap.
 
-**Contexto.** A pilha cresce para baixo com `addi $sp,$sp,-1`. Cada função abre um frame: guarda `$ra`, guarda `$fp`, faz `$fp = $sp` e reserva os locais. `0($fp)` é o `$fp` anterior, `1($fp)` é o `$ra`, parâmetros ficam em offsets positivos e locais em offsets negativos. O epílogo desfaz nessa ordem e termina em `jr $ra`. `main` não faz epílogo: termina em `hlt`. Sem esse frame, uma chamada recursiva (o `gcd` do setor 24 usa `JAL`) perderia o endereço de retorno e os locais. Isso é convenção de compilador, já na ISA atual. A pilha de contexto da interrupção, no mailbox, é outra estrutura e ainda não é preenchida pelo supervisor.
+**Contexto.** A pilha cresce para baixo. Cada função abre um frame: guarda `$ra`, guarda `$fp`, faz `$fp = $sp` e reserva os locais. `0($fp)` é o `$fp` anterior e `1($fp)` é o `$ra`. Parâmetros ficam em offsets positivos e locais em offsets negativos. O epílogo restaura `$sp`, `$fp` e `$ra` e termina em `jr $ra`. Sem esse frame, uma chamada recursiva perderia o retorno e os locais. O reset do banco põe `$sp` em 1023; o prólogo do kernel corrige para 1015. Temporários `$t` ainda vivos depois de um `jal` vão para slots do frame e voltam em seguida.
 
-**(a) Adaptação.** O hardware já tinha `$sp` (29), `$fp` (30) e `$ra` (31). O que faltava era o prólogo e o epílogo estáveis, com `$fp` fixo durante a chamada. O reset do banco põe `$sp` em 1023.
+**(a) Adaptação.** O hardware já tinha `$sp` (29), `$fp` (30) e `$ra` (31). O que o compilador acrescenta é o prólogo e o epílogo estáveis.
 
-**(b) Estratégia em uso.** Frame clássico emitido por `emitPrologue` / `emitEpilogue`. Argumentos empilhados pelo chamador antes do `jal`.
+**(b) Estratégia em uso.** Frame emitido por `emitPrologue` / `emitEpilogue`. Argumentos empilhados pelo chamador antes do `jal`.
 
 ```c
-/* compilador/asmgen.c */
+/* compilador/asmgen.c — emitPrologue */
 fprintf(o, "    addi $sp,$sp,-1\n");
 fprintf(o, "    sw   $ra,0($sp)\n");
 fprintf(o, "    addi $sp,$sp,-1\n");
@@ -236,143 +225,136 @@ fprintf(o, "    sw   $fp,0($sp)\n");
 fprintf(o, "    add  $fp,$sp,$zero\n");
 ```
 
-```verilog
-/* processador/regfile64.v */
-rf[29] <= 32'd1023;  // $sp no reset
-```
-
-Limite para constar no slide: nada salva `$t0`–`$t9` em volta de `jal`. `return n * fat(n - 1)` leria o temporário sobrescrito. Os dez programas atuais e o `so.cms` não têm temporário vivo através de chamada. Corrigir isso é pré-requisito da Fase 2, não uma pilha já pronta para preempção.
-
 ---
 
 ### Slide 8 — Duas pilhas e a janela de dados
 
-**Selo.** Implementado para a execução de um programa. A gravação da janela no setor do PID, a cada troca, é a estratégia da Fase 2 e o `storeHD` já existe no compilador; o menu da opção 1 só faz `loadHD`.
+**Selo.** Implementado. A gravação da janela no trio do PID acontece em `switch_to`, quando o PID que entra difere do ocupante da folha.
 
-**Contexto.** Kernel e programa não compartilham pilha. O prólogo do kernel executa `addi $sp,$zero,1015` (alvo padrão; o reset tinha deixado 1023). O prólogo `os-user` executa `addi $gp,$zero,1536` e `addi $sp,$zero,1791`. Globais do programa ficam em `$gp + offset`, dentro de 1536–1791. A pilha desse programa desce a partir de 1791, na mesma janela. Na opção 1 a janela carregada é sempre o setor 36, o do PID 0. No desenho de dez processos, o setor de dados é `36 + PID`: duas instâncias do mesmo executável compartilham o setor de código e têm janelas diferentes. O código cabe em um setor; o maior binário atual é o `sort`, 162 palavras.
+**Contexto.** Kernel e programa não compartilham pilha. O prólogo do kernel executa `addi $sp,$zero,1015`. O prólogo `os-user` executa `addi $gp,$zero,1536` e `addi $sp,$zero,2303`. Globais do programa ficam em `$gp + offset`, dentro de 1536–2303. A pilha desse programa desce a partir de 2303, na mesma janela. `load_window` e `store_window` movem três setores, nas bases 1536, 1792 e 2048. O primeiro LBA é `31 + 3×PID`. Duas instâncias do mesmo executável compartilham o trio de código e têm janelas diferentes. No primeiro despacho o PID recebe os setores 61–63, sempre zerados.
 
-**(a) Adaptação.** Um único `$sp` de reset, no topo da RAM inteira, invadiria o mailbox e o MMIO. O programa precisava de base de globais diferente da do kernel.
+**(a) Adaptação.** Um único `$sp` de reset, no topo da RAM do kernel, não serve de pilha para o programa. O programa precisava de base de globais diferente da do kernel.
 
-**(b) Estratégia em uso.** Duas bases fixas, escolhidas no prólogo conforme o alvo. Sobreposição: um só par de janelas na FPGA; o HD guarda as outras.
+**(b) Estratégia em uso.** Duas bases fixas, escolhidas no prólogo conforme o alvo. Uma só janela na FPGA; o HD guarda as outras.
 
 ```c
 /* compilador/asmgen.c */
 #define STACK_TOP 1015
 #define USER_GP   1536
-#define USER_SP   1791
-if (targetOsUser) {
-    fprintf(o, "    addi $gp,$zero,%d\n", USER_GP);
-    fprintf(o, "    addi $sp,$zero,%d\n", USER_SP);
-} else {
-    fprintf(o, "    addi $sp,$zero,%d\n", STACK_TOP);
-}
+#define USER_SP   2303
+```
+
+```c
+/* so/src/so.cms — três setores cobrem 1536–2303 */
+st = loadHD(sector, 1536);
+st = loadHD(sector + 1, 1792);
+st = loadHD(sector + 2, 2048);
 ```
 
 ---
 
-### Slide 9 — Volta ao kernel depois do programa
+### Slide 9 — Trap na palavra 3 e `dispatch`
 
-**Selo.** Implementado. Não chamar isso de troca de contexto preemptiva nem de interrupção. Teste isolado: `tb_retorno`. Teste no menu: `tb_menu` (área do triângulo, dois `IN`, `OUT` 12, volta com `$gp` 0).
+**Selo.** Implementado. Testes de mecanismo e de menu: `tb_trap` e `tb_menu`.
 
-**Contexto.** `runat` não é `jal`. Um `jal` gravaria `$ra` e o prólogo em C estragaria os registradores antes de salvar qualquer coisa. O compilador emite, em linha reta, quinze `SW` no mailbox e um `SW` do endereço em 4088. O hardware só aceita esse `SW` se o destino está entre 3072 e 3839 e o HD não está congelado. Aí grava `PC + 1` em `kret` e também na RAM 1042, liga `armed` e põe o PC no endereço escrito (a folha). Quando a instrução é `HLT` e `armed` está ligado, o próximo PC volta a ser `kret`, `epc` recebe o PC do `HLT`, `cause` recebe 2 e `armed` cai. Os quinze `LW` que o compilador colocou depois do `SW` são exatamente o `PC + 1`, então o kernel recupera `$v0`, `$t0`–`$t9`, `$gp`, `$sp`, `$fp` e `$ra`. `HLT` sem arma continua congelando o PC e acendendo LEDR[16]. Leitura de 4088 devolve `epc`. Escrita em 4089 é ignorada: a causa 2 fica até o reset.
+**Contexto.** O reset entra em modo privilegiado. Em modo usuário, `HLT` (causa 2), `IN` (3), `OUT` (4) e o fim da 50ª instrução concluída (5) gravam a causa em 4089 e o PC de retomada em `epc` (lido em 4088): o próprio PC no `HLT`, PC + 1 no `IN` e no `OUT`, o próximo PC no timer. O hardware sobe para privilegiado e põe o PC em 3. `IN` e `OUT` de usuário não esperam KEY[1] e não tocam o periférico. Em privilegiado, os mesmos opcodes acessam switches e sete segmentos, e o `HLT` congela o PC e acende LEDR[16]. O `SW` privilegiado em 4088, com destino em 3072–3839 e o HD descongelado, põe o PC nesse valor e desce para usuário na mesma borda. Fora da folha a escrita é ignorada.
 
-**(a) Adaptação.** `HLT` tinha um único comportamento (parar). Foi preciso um disparo pela escrita em 4088 e um desvio condicional no mux do PC.
+**(a) Adaptação.** `HLT`, `IN` e `OUT` tinham um único comportamento. Foi preciso um bit de modo e um desvio fixo para a palavra 3.
 
-**(b) Estratégia em uso.** Chamada controlada de uma folha, com retorno no término. O processo não é interrompido no meio. O quantum não entra.
+**(b) Estratégia em uso.** O compilador emite `_trap` e `_resume` logo depois de `j main` quando o programa chama `dispatch()`. O NOP de tamanho fica na palavra 0, o `addi $sp` na 1 e o `j main` na 2, então `_trap` começa na palavra 3. `$1` é o único rascunho. A rotina não usa `MULT` nem `DIV`.
 
 ```c
-/* compilador/asmgen.c — emitRunat */
-static const char *saved[] = {
-    "$v0",
-    "$t0", "$t1", "$t2", "$t3", "$t4",
-    "$t5", "$t6", "$t7", "$t8", "$t9",
-    "$gp", "$sp", "$fp", "$ra"
-};
-for (i = 0; i < 15; i++)
-    fprintf(o, "    sw   %s,%d($zero)\n", saved[i], KCTX_V0 + i); /* 1043 */
-fprintf(o, "    sw   %s,%d($zero)\n", addrReg, PC_LOAD);          /* 4088 */
+/* compilador/asmgen.c — emitTrapRoutine */
+fprintf(o, "_trap:\n");
+fprintf(o, "    sw   %s,%d($zero)\n", ctxRegs[i], UCTX_V0 + i);
+fprintf(o, "    lw   $1,%d($zero)\n", PC_LOAD);
+fprintf(o, "    sw   $1,%d($zero)\n", UCTX_PC);
+fprintf(o, "    lw   $1,%d($zero)\n", KRET);
+fprintf(o, "    jr   $1\n");
+fprintf(o, "_resume:\n");
+fprintf(o, "    sw   $ra,%d($zero)\n", KRET);
+fprintf(o, "    sw   $1,%d($zero)\n", PC_LOAD);
+fprintf(o, "    hlt\n");
 ```
 
-```verilog
-/* processador/Processador_GUI_MIPS.v */
-wire pc_load_we = memWrite && (alu_y == 32'd4088) && !hd_freeze &&
-                  !load_pending && pc_load_leaf;
-/* pc_load_leaf: destino entre 3072 e 3839 */
-kret  <= pc_plus4;
-armed <= 1'b1;
-/* no HLT armado: */
-cause_reg <= 32'd2;
-wire [31:0] pc_next = armed_return ? kret :
-                      (halt | stall_io | hd_stall) ? pc :
-                      pc_load_we ? rf_b : /* ... salto normal ... */ pc_plus4;
-```
+`UCTX_PC` é 1024, `UCTX_V0` é 1025, `KRET` é 1042 e `PC_LOAD` é 4088. O `sw` do `_trap` e o `lw` do `_resume` repetem os 17 registradores. `emitDispatch` grava esses 17 em `KCTX_V0` (1043), faz `jal _resume` e os recupera com `lw`.
 
-Durante o `SW` em 4088 a porta A da RAM é forçada ao endereço 1042 para gravar o mesmo `PC + 1`. Por isso o mailbox e o `kret` batem no `tb_retorno`.
+O kernel, depois da volta, lê a causa em 4089. Causa 3 grava `input()` em `pctx[pid × 18 + 1]`. Causa 4 faz `output()` dessa posição. As duas retomam o mesmo PID sem disco. Causa 2 libera o PID e marca a folha vazia. Causa 5 deixa o PID pronto e a busca segue.
 
 ---
 
-### Slide 10 — Contexto salvo hoje e contexto combinado
+### Slide 10 — Contexto de 18 palavras e dez PCBs
 
-**Selo.** Parcial.
+**Selo.** Implementado.
 
-**Contexto.** O contrato da troca guarda 18 palavras por processo, nesta ordem: PC, `$v0`, `$t0`–`$t9`, `$gp`, `$sp`, `$fp`, `$ra`, `$hi`, `$lo`. `$zero` fica de fora porque a leitura é 0. `$hi` e `$lo` importam porque `MULT` e `DIV` deixam o resultado neles (`area_triangulo`, `fatorial`, `gcd`, `media` e outros usam essas instruções). Hoje o hardware grava só o PC de retorno em 1042, e o `runat` grava 15 registradores em 1043–1057. `$hi` e `$lo` não entram. 1024–1041, o contexto de usuário, não é escrito por esse caminho. No `so.cms`, `save_context` e `restore_context` estão vazias; `context_switch` as chama e não é alcançada pelo `menu`. O array `ctx[64]` é 4 × 16, não 10 × 18. `init_procs` zera quatro posições e é o que o `main` realmente chama.
+**Contexto.** Cada PCB guarda estado (livre ou pronto), trio de código, se aquele PID já rodou e 18 palavras: PC, `$v0`, `$t0`–`$t9`, `$gp`, `$sp`, `$fp`, `$ra`, `$hi`, `$lo`. O PID é o índice, de 0 a 9. `$zero` fica de fora. `$hi` e `$lo` importam porque `MULT` e `DIV` deixam o resultado neles. `_trap` grava o processo em 1024–1041. `dispatch()` grava o kernel em 1043–1059 antes do `jal _resume` e restaura esses 17 na volta. O endereço de volta do kernel fica em 1042. `init_procs` zera as dez posições, põe `leaf_pid` em 15 (folha vazia) e `cur_pid` em 9, porque KEY[0] não limpa a RAM. As bases 3072 e 1536 são únicas e não vão no PCB.
 
-**(a) Adaptação já feita.** Mailbox com espaço de contexto e o salvamento dos 15 registradores mais o PC de retorno, o bastante para voltar ao kernel depois de um programa.
+**(a) Adaptação.** Voltar só com o PC deixaria variáveis, frame e o resultado de `MULT`/`DIV` do processo para trás. O mailbox separa o contexto do processo do contexto do kernel, que a trap também sobrescreve.
 
-**(b) Estratégia da Fase 2.** Dez PCBs. O PID é o índice. Cada um guarda estado, ID do programa, setor do executável e as 18 palavras. As bases 3072 e 1536 são únicas e não vão no PCB. O supervisor em Assembly, residente em 3840–4095, salva e restaura; o kernel só copia do mailbox para o PCB e decide o próximo PID. O supervisor não escolhe processo, não mexe em arquivo e não atende `IN`/`OUT`.
-
-```c
-/* so/src/so.cms — esqueleto, fora do menu */
-void save_context(int pid)
-{
-    /* TODO Fase 2 */
-}
-void restore_context(int pid)
-{
-    /* TODO Fase 2 */
-}
-```
-
-Não projetar essas funções como se já salvassem registrador. O C- não lê `$t0` nem `$hi`. Quem salva contexto no desenho final é o Assembly do supervisor, que ainda não foi escrito.
+**(b) Estratégia em uso.** Dez posições em arrays paralelos. Antes de reutilizar o mailbox, `run_round` copia 1024–1041 para `pctx` do PID. Quem escolhe o próximo PID é o C- do kernel. A rotina de trap só salva e restaura registradores.
 
 ---
 
 ### Slide 11 — Interrupções e temporizador
 
-**Selo.** Planejado. Não existe `interrupt_timer.v`. Busca no repositório não acha o módulo.
+**Selo.** Implementado no top-level. Não há módulo `interrupt_timer` separado: o contador está em `Processador_GUI_MIPS.v`.
 
-**Contexto.** O requisito é um contador de quantum que, depois de X instruções de usuário, desvia o PC para o SO, e que não dispara enquanto o próprio SO executa. A decisão fixa X em 50 instruções concluídas de modo usuário. Contar instrução de kernel cobraria do processo o tempo do próprio salvamento e poderia cortar a rotina no meio. O timer fica parado também durante transferência de setor e durante `IN`/`OUT`. Com um único processo executável, o timer é desligado, para não trocar um processo com ele mesmo. Causas previstas, para o kernel distinguir o caso: timer, `HLT`, `IN`, `OUT` e cancelamento por KEY[0]. A única causa que o hardware produz hoje é a 2, do `HLT` armado, no endereço 4089. O registrador `ctrl` em 4090 foi reservado para modo, habilitar o timer, o comando `DISPATCH` e o reconhecimento da causa. A escrita nesse endereço hoje é descartada e a leitura devolve 0.
+**Contexto.** O requisito é um contador de quantum que, depois de 50 instruções concluídas de usuário, desvia o PC para o SO, e que não dispara enquanto o próprio SO executa. O timer conta `user_commit` só com `user_mode` ligado e o HD fora de freeze e stall. Kernel, rotina de trap e transferência de setor não decrementam o saldo. `HLT`, `IN` e `OUT` não contam como concluídas, então duas causas não chegam no mesmo ciclo. A causa 1 fica reservada. KEY[0] é o reset da placa, não uma causa de trap.
 
-**(a) Adaptação ainda necessária.** Um contador no núcleo, um bit de modo usuário/privilegiado, e o decode de 4090. Sem o modo, o timer não sabe o que é “instrução do SO”.
+**(a) Adaptação.** Um contador no núcleo, o bit de modo e o decode de 4090. Sem o modo, o timer não distingue instrução de usuário e instrução do kernel.
 
-**(b) Estratégia.** Quantum fixo de 50. Trap com prioridade, em modo usuário: KEY[0], depois `HLT`, depois `IN`/`OUT`, depois timer. Em modo privilegiado o timer não conta e `IN`/`OUT` acessam o periférico direto, sem trap. `IN`/`OUT` de usuário passam a ser a syscall: mesma opcode, comportamento conforme o modo. O saldo restante do quantum fica na palavra 1068 do mailbox; na volta de uma syscall o mesmo PID continua com esse saldo, em vez de ganhar 50 de novo.
+**(b) Estratégia em uso.** Quantum fixo de 50. A escrita privilegiada em `ctrl` (4090) copia o bit 0 para o habilita do timer e, se o bit 1 está ligado, recarrega o saldo em 50. A leitura devolve 0. Com mais de um processo pronto, `switch_to` escreve 3 (liga e recarrega). Com um só, escreve 2 (recarrega e deixa o timer desligado). Com a fila vazia, `run_round` escreve 0. A volta de `IN`/`OUT` é o mesmo PID: `switch_to` retorna sem escrever `ctrl`, e o saldo permanece.
 
-Não desenhar flanco, IRQ nem vetor de interrupção: nada disso foi escolhido além do que está neste parágrafo.
+```verilog
+/* processador/Processador_GUI_MIPS.v */
+localparam [31:0] TRAP_VEC = 32'd3;
+localparam [5:0]  QUANTUM  = 6'd50;
+wire ctrl_write = memWrite && priv && (alu_y == 32'd4090) &&
+                  !hd_freeze && !load_pending;
+if (ctrl_write) begin
+    timer_en <= rf_b[0];
+    if (rf_b[1])
+        quantum <= QUANTUM;
+end
+```
 
 ---
 
 ### Slide 12 — Troca preemptiva
 
-**Selo.** Planejado. A política circular já está escrita em `next_process` para 4 posições e estado `1` = pronto. O menu não a chama. A opção 2 termina em `show_error`.
+**Selo.** Implementado. A opção 2 usa o mesmo laço da opção 1, com N processos.
 
-**Contexto.** Escalonar é escolher o PID. Trocar contexto é salvar o estado de um e restaurar o do outro. Preempção é tirar a CPU antes do `HLT`, pelo timer. A Fase 1 só tem a volta cooperativa do slide 9. A Fase 2 amarra as três coisas assim: o hardware entra em modo privilegiado e salta para o supervisor; o supervisor salva as 18 palavras no mailbox e restaura o contexto do kernel; o kernel grava isso no PCB, marca o estado e chama a busca circular; o kernel preenche contexto, próximo PID, setor de código, setor de dados (`36 + PID`) e saldo do quantum; escreve `DISPATCH` em `ctrl`; o supervisor grava a janela 1536–1791 no HD, carrega a folha em 3072 e a janela nova, restaura registradores, volta a modo usuário e solta o PC. O kernel decide quem. O supervisor executa o como, porque uma interrupção pode cair entre duas instruções quaisquer e o prólogo em C- usaria os registradores que ainda precisam ser salvos.
+**Contexto.** Escalonar é escolher o PID. Trocar contexto é salvar o estado de um e restaurar o do outro. Preempção é tirar a CPU antes do `HLT`, pelo timer. O hardware entra em privilegiado e salta para a palavra 3. `_trap` salva as 18 palavras no mailbox e volta ao `dispatch()`, que restaura o kernel. O kernel copia o mailbox para o PCB, lê a causa e chama `next_ready`, a partir de `cur_pid + 1`, com volta a 0 quando passa de 9. Se o PID escolhido difere de `leaf_pid`, e a folha não está vazia, a janela de quem sai vai para `31 + 3×PID`. O trio de quem entra vai para 3072 e a janela dele volta para 1536–2303, dos setores 61–63 se aquele PID ainda não rodou. O kernel escreve o contexto em 1024–1041 e chama `dispatch()`. `_resume` restaura os registradores e o `SW` em 4088 desce para usuário.
 
-**(a) Adaptação ainda necessária.** Supervisor na IMEM 3840–4095, hoje zerada. Caminho de escrita privilegiada em `$hi` e `$lo`. `ctrl` com pulso de `DISPATCH`.
+**(a) Adaptação.** A trap pode cair entre duas instruções quaisquer. O prólogo em C- usaria os registradores que ainda precisam ser salvos, então o salvamento fica no Assembly emitido na palavra 3. Não há supervisor em 3840–4095.
 
-**(b) Estratégia.** Round-robin sobre no máximo 10 PIDs. Estado livre, pronto e executando; `HLT` libera a entrada. PID novo é o primeiro slot livre. A busca começa no PID seguinte ao atual.
+**(b) Estratégia em uso.** Round-robin sobre no máximo 10 PIDs. Estado livre ou pronto. PID novo é o índice da vaga na rodada, 0 a N−1. A busca começa no PID seguinte.
 
 ```c
-/* so/src/so.cms — a política, ainda com 4 e sem ligação com o menu */
-candidate = modulo(current_pid + i, 4);
-if (proc_state[candidate] == 1) return candidate;
+/* so/src/so.cms — next_ready */
+pid = pid + 1;
+if (pid == 10) pid = 0;
+if (pstate[pid] == 1) return pid;
 ```
 
-No slide, o `modulo(..., 4)` fica como o código atual; a estratégia da Fase 2 usa 10. `context_switch` fica de fora: ela marca o processo corrente como pronto mesmo se ele já tiver terminado, e as funções de salvar e restaurar não fazem nada.
+```c
+/* so/src/so.cms — switch_to, quando o PID difere da folha */
+if (leaf_pid != 15) {
+    sec = 31 + 3 * leaf_pid;
+    st = store_window(sec);
+    if (st != 0) return st;
+}
+st = load_code(pcode[pid]);
+if (st != 0) return st;
+if (pseen[pid] == 0) sec = 61;
+else sec = 31 + 3 * pid;
+st = load_window(sec);
+```
 
 ---
 
 ### Slide 13 — Fecho
 
-**Contexto.** Coluna Implementado: boot pelo `so.txt` sem BIOS; HD de 64 setores com DMA e stall; LCD por `display_ctx`; um programa carregado na folha, executado e devolvido ao menu por `pc_load` e `HLT` armado; pilha e frame no compilador, com bases separadas para kernel e usuário. Coluna Fase 2: timer de 50 instruções de usuário, modo privilegiado, supervisor, contexto de 18 palavras com `$hi` e `$lo`, round-robin ligado ao menu e leitura do setor 0. A Fase 1 está validada em simulação. A síntese do mapa de 4096 na placa fica fora deste slide.
+**Contexto.** Coluna Implementado, em simulação: boot pelo `so.txt` sem BIOS; HD de 64 setores com DMA e stall; LCD por `display_ctx`; leitura síncrona das memórias no fonte; trap na palavra 3 para `HLT`, `IN`, `OUT` e timer; `ctrl` com efeito; dez PCBs; round-robin; janela 1536–2303 gravada em `31 + 3×PID`. Coluna ainda não feita: execução na placa. O `.sof` de 2 dez 2026 está na pasta, sem relatório de fit.
 
-**No slide.** As duas colunas acima. Sem mecanismo novo.
+**No slide.** As duas colunas. Por baixo, três linhas de catálogo, sem o passo a passo das telas: as opções 1 e 2 só escolhem; a opção 3 grava o setor 0 (mover, renomear programa e pasta, criar pasta, apagar programa, apagar pasta vazia); a placa não cria binário. Criar executável continua sendo pelo `hd_image.txt` no computador.

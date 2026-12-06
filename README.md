@@ -60,7 +60,7 @@ A gestão de processos pesa mais na nota, então a execução e o escalonamento 
 - [x] HD simulado em Verilog (`hd_sim.v`), integrado no top-level
 - [x] Memória de instrução gravável (`inst_mem_rw.v`), integrada no top-level
 - [x] LCD com mensagens fixas (`display_ctx` no endereço 4091)
-- [x] Sem BIOS: o reset busca `so.txt` na IMEM (kernel nas palavras 0–3063, NOP em 3064–3070 e `J 3071` na palavra 3071; 3072–4095 em zero)
+- [x] Sem BIOS: o reset busca `so.txt` na IMEM (kernel nas palavras 0–3016, NOP em 3017–3070 e `J 3071` na palavra 3071; 3072–4095 em zero)
 - [x] Remontar `hd_image.txt` (catálogo no setor 0, executáveis em trios a partir de `1 + 3×posição`, janelas a partir de `31 + 3×PID`)
 
 ### Fase 1 — Execução individual
@@ -106,8 +106,8 @@ O usuário escolhe N programas e o SO os executa com interrupção por quantum. 
 
 ### Fase 3 — CRUD de arquivos
 - [x] Contrato fechado: sem criar binário na placa; opções 1 e 2 só caminham; a opção 3 grava o setor 0
-- [x] Telas novas no LCD: ações 9–11, palavras 12–13, pastas 20–28 e programas 40–50
-- [x] O arranque publica ativo, slot, ID, tamanho, palavra e as oito pastas
+- [x] Telas novas no LCD: ações 9–11, palavras 12–13, pastas 20–29 e programas 40–50
+- [x] O arranque publica ativo, slot, ID, palavra e as oito pastas
 - [x] Opções 1, 2 e 3 caminham
 - [x] Apagar programa: SIM zera o ativo, o trio e o ID ficam, a linha some
 - [x] Mover programa, renomear programa e pasta, criar e apagar pasta
@@ -116,8 +116,8 @@ O usuário escolhe N programas e o SO os executa com interrupção por quantum. 
 
 `processador/so.txt` é a imagem de reset, com 4096 palavras. O Quartus a lê,
 junto com `hd_image.txt`, do diretório do processador (`MISC_FILE` no
-`.qsf`). O kernel compilado ocupa as palavras 0–3063. As palavras 3064–3070
-são NOP, a palavra 3071 é `J 3071` e 3072–4095 continuam zero. Não há
+`.qsf`). O kernel compilado ocupa as palavras 0–3069. A palavra 3070
+é NOP, a palavra 3071 é `J 3071` e 3072–4095 continuam zero. Não há
 supervisor separado: na fase 2, a rotina de trap fica no início do kernel. Os padrões de síntese são `CPU_DIV` 5000, `BTN_STABLE`
 1000000 e os tempos reais do LCD. O `tb_menu` encurta isso só na simulação.
 
@@ -140,13 +140,15 @@ O kernel grava uma palavra em `display_ctx`, no endereço 4091. O Verilog desenh
 
 A escrita leva o modo nos bits 7 a 0, o identificador nos bits 17 a 8 e o PID nos bits 21 a 18. A escrita zera o bit 27, que é a confirmação. Se o modo mudar, o índice e a confirmação voltam a zero. O mesmo modo conserva o índice e só zera a confirmação que uma leitura já viu em 1; um KEY[1] ainda não lido continua valendo para a tela redesenhada. A leitura devolve também o índice, nos bits 26 a 22. Os bits 31 a 28 ficam em zero.
 
-KEY[3] avança e KEY[2] recua, com volta, só quando a tela tem mais de um item e a CPU não está parada em `IN` ou `OUT`. KEY[1] liga a confirmação e não muda o índice. O aperto que solta um `IN` ou um `OUT` não confirma o menu. KEY[0] é o reset da placa, ativo em nível baixo.
+KEY[2] avança e KEY[3] recua, com volta, só quando a tela tem mais de um item e a CPU não está parada em `IN` ou `OUT`. Na placa KEY[3] fica à direita de KEY[2]. KEY[1] liga a confirmação e não muda o índice. O aperto que solta um `IN` ou um `OUT` não confirma o menu. KEY[0] é o reset da placa, ativo em nível baixo.
 
 | Modo | Itens | Linha 1 | Linha 2 |
 |------|-------|---------|---------|
 | 1 | 3 | `MENU` | `>1 RUN`, `>2 MLT` ou `>3 ARQ` |
-| 2 | 1 | `BEM-VINDO` | `SO` |
-| 3 | 1 | `RUN` | identificador em quatro dígitos e PID; PID acima de 9 vira traço |
+| 2 | 1 | `Bem vindo ao` | `Guindows` |
+| 3 | 1 | `RUN` | nome do programa (AREA … SORT) e PID; PID acima de 9 vira traço |
+| 14 | 1 | `RUN` e `I` na coluna 15 | o mesmo nome e o mesmo PID do modo 3, enquanto `input()` espera KEY[1] |
+| 15 | 1 | `RUN` e `O` na coluna 15 | o mesmo nome e o mesmo PID do modo 3, enquanto `output()` espera KEY[1] |
 | 4 | 1 | `OK` | em branco |
 | 5 | 1 | `ERR` | em branco |
 | 6 | 10 | `PROG` | `>`, quatro dígitos do identificador e o nome do índice |
@@ -157,28 +159,27 @@ KEY[3] avança e KEY[2] recua, com volta, só quando a tela tem mais de um item 
 | 11 | 2 | `CONFIRMA` | `>SIM` ou `>NAO`; a seta é a escolha |
 | 12 | 10 | `NOME` | `>` e a palavra AREA…SORT do índice da seta; o ID da escrita é ignorado |
 | 13 | 8 | `NOME` | `>` e a palavra LAB…EXTRA do índice da seta; o ID da escrita é ignorado |
-| 20–28 | modo − 19 | `PASTA` | a linha vem do tipo e do ID da última escrita, não da seta |
+| 20–29 | modo − 19 | `PASTA` | a linha vem do tipo e do ID da última escrita, não da seta |
 | 40–50 | modo − 39 | `PROG` | a linha vem do tipo e do ID da última escrita, não da seta |
 
-O modo 3 não muda: quatro dígitos do ID do programa e o PID. A palavra da tela não entra nessa escrita, porque `lcdshow` só leva três campos e a rodada continua lendo o ID.
+No modo 3 o campo de 10 bits é o índice da palavra, não o ID numérico. A linha 2 desenha essa palavra e o PID. A rodada continua achando o programa pelo ID. Os modos 14 e 15 repetem esse desenho. O kernel grava o 14 antes de `input()` e o 15 antes de `output()`, com `I` ou `O` na coluna 15 da linha 1. Quando a instrução volta, grava o modo 3 de novo.
 
-Nos modos 20–28 e 40–50 o terceiro campo é o tipo da linha: 0 VOLTA, 1 RAIZ, 2 pasta, 3 programa, 4 CRIAR. No tipo 2 o ID é o índice da palavra da pasta. No tipo 3 o ID é o índice da palavra do programa, não o ID numérico. A quantidade de itens é o modo menos 19 ou menos 39, então duas telas com a mesma quantidade de linhas usam modos diferentes e a seta zera na troca. Reescrever o mesmo modo conserva a seta.
+Nos modos 20–29 e 40–50 o terceiro campo é o tipo da linha: 0 VOLTA, 1 RAIZ, 2 pasta, 3 programa, 4 CRIAR. No tipo 2 o ID é o índice da palavra da pasta. No tipo 3 o ID é o índice da palavra do programa, não o ID numérico. A quantidade de itens é o modo menos 19 ou menos 39, então duas telas com a mesma quantidade de linhas usam modos diferentes e a seta zera na troca. Reescrever o mesmo modo conserva a seta.
 
 As palavras de programa, na ordem do índice, são AREA, BUSCA, FAT, FIB, GCD, MEDIA, PRIMO, POT, DIG e SORT. As de pasta são LAB, AULA, PROVA, NOTA, DISCO, TEMP, GRUPO e EXTRA. O índice 0 de pasta desenha LAB; a raiz não usa esse índice: o tipo 1 desenha RAIZ. O modo 6 continua no Verilog e o kernel não o chama.
 
-No `so.cms`, o arranque lê o setor 0 para o buffer 1280 e publica ativo, slot, ID, tamanho, palavra do programa e as oito pastas. A primeira opção entra na raiz, confirma o programa e segue a mesma rodada da segunda, com N = 1. A segunda pergunta quantos programas. Cada escolha abre de novo a tela das pastas. VOLTA, na lista de programas, só sobe e não entra na contagem. Os IDs ficam guardados e só então o kernel chama `find_program`: se algum ID não existe, a tela é ERR e nenhum PCB é criado. No sucesso, `begin_round` zera a tabela, cria os PIDs 0 a N−1 e despacha em round-robin. A troca grava a janela de quem sai em `31 + 3×PID` quando a folha não está vazia, carrega o trio de quem entra e, no primeiro despacho daquele PID, a janela zerada dos setores 61–63. `ctrl` vale 3 com mais de um pronto e 2 com um só; a fila vazia escreve 0 e volta ao menu, sem `SW` em 4088. IN e OUT gravam ou leem `pctx[pid × 18 + 1]` e retomam o mesmo PID sem disco. A terceira opção caminha pelas mesmas telas, com a linha CRIAR no fim das pastas. Apagar um programa pede SIM, relê o setor 0, zera só o ativo, grava e só então publica. NAO não grava. Mover troca só o slot. Renomear troca só o índice da palavra. Criar pasta grava o ativo e a palavra no mesmo setor. Apagar pasta vazia zera o ativo; pasta com programa mostra ERR e não grava. O menu não chama `input()` nem `output()`: as duas instruções também esperam KEY[1], e o aperto que solta um `IN` não confirma o menu.
+No `so.cms`, o arranque lê o setor 0 para o buffer 1280 e publica ativo, slot, ID, palavra do programa e as oito pastas. A primeira opção entra na raiz, confirma o programa e segue a mesma rodada da segunda, com N = 1. A segunda pergunta quantos programas. Cada escolha abre de novo a tela das pastas. VOLTA, na lista de programas, só sobe e não entra na contagem. Os IDs ficam guardados e só então o kernel chama `find_program`: se algum ID não existe, a tela é ERR e nenhum PCB é criado. No sucesso, `begin_round` zera a tabela, cria os PIDs 0 a N−1 e despacha em round-robin. A troca grava a janela de quem sai em `31 + 3×PID` quando a folha não está vazia, carrega o trio de quem entra e, no primeiro despacho daquele PID, a janela zerada dos setores 61–63. `ctrl` vale 3 com mais de um pronto e 2 com um só; a fila vazia escreve 0 e volta ao menu, sem `SW` em 4088. IN e OUT gravam ou leem `pctx[pid × 18 + 1]` e retomam o mesmo PID sem disco. A terceira opção caminha pelas mesmas telas, com VOLTA na primeira linha e CRIAR no fim das pastas. Confirmar VOLTA volta ao menu. RUN, MLT e mover programa não têm essa linha. Apagar um programa pede SIM, relê o setor 0, zera só o ativo, grava e só então publica. NAO não grava. Mover troca só o slot. Renomear troca só o índice da palavra. Criar pasta grava o ativo e a palavra no mesmo setor. Apagar pasta vazia zera o ativo; pasta com programa mostra ERR e não grava. O menu não chama `input()` nem `output()`: as duas instruções também esperam KEY[1], e o aperto que solta um `IN` não confirma o menu.
 
-O sete segmentos continua sendo a saída de `OUT`. O `tb_menu` executa a área, com dois `IN` e o `OUT` de base×altura/2, volta ao menu com `$gp` 0 e carrega um segundo setor na folha. Os códigos 10, 11, 41, 42, 51, 111, 800 e 900 eram o menu antigo, feito com switches. O menu do LCD não os mostra.
+O sete segmentos continua sendo a saída de `OUT`. Entrar no modo 1 apaga HEX0–HEX6 (segmentos desligados, `7'b1111111`) até o próximo `OUT`. O registrador do último valor permanece. Os modos 3, 14 e 15 não apagam nem acendem o visor. O `tb_menu` executa a área, com dois `IN` e o `OUT` de base×altura/2, volta ao menu com `$gp` 0 e carrega um segundo setor na folha. Os códigos 10, 11, 41, 42, 51, 111, 800 e 900 eram o menu antigo, feito com switches. O menu do LCD não os mostra.
 
-O compilador expõe `lcdshow(modo, id, pid)`, `lcdack()` e `lcdsel()`. `loadHD`, `storeHD` e `loadROM` usam 4092 a 4095 e devolvem 0 quando `hd_status` é done e 1 quando é erro ou idle. 1020 a 1023 não é o disco. `mem_read(addr)` e `mem_write(addr, valor)` leem e escrevem uma palavra com o endereço no registrador. `void dispatch()` grava os 17 registradores do kernel em 1043–1059 e entra em `_resume`, que carrega o contexto de 1024–1041 e desce para usuário; a próxima trap passa por `_trap`, que salva o contexto no mesmo lugar e volta para depois do `dispatch()`. O alvo `os-user` recusa HD, LCD, `dispatch`, `mem_read` e `mem_write`. Os dez PCBs e o round-robin da opção 2 estão no kernel. A opção 3 grava mover, renomear, criar e apagar pasta. A síntese na FPGA continua pendente.
+O compilador expõe `lcdshow(modo, id, pid)`, `lcdack()` e `lcdsel()`. `loadHD`, `storeHD` e `loadROM` usam 4092 a 4095 e devolvem 0 quando `hd_status` é done e 1 quando é erro ou idle. 1020 a 1023 não é o disco. `mem_read(addr)` e `mem_write(addr, valor)` leem e escrevem uma palavra com o endereço no registrador. `void dispatch()` grava os 17 registradores do kernel em 1043–1059 e entra em `_resume`, que carrega o contexto de 1024–1041 e desce para usuário; a próxima trap passa por `_trap`, que salva o contexto no mesmo lugar e volta para depois do `dispatch()`. O alvo `os-user` recusa HD, LCD, `dispatch`, `mem_read` e `mem_write`. Os dez PCBs e o round-robin da opção 2 estão no kernel. A opção 3 grava mover, renomear, criar e apagar pasta. Em `processador/output_files/` há `Processador_GUI_MIPS.sof` de 2 dez 2026, sem `.rpt`. A execução na placa continua pendente.
 
 ## FAQ para apresentação
 
-Este FAQ separa o que pode ser demonstrado hoje do que ainda é projeto:
+Este FAQ separa o que o código e a simulação já fazem da execução na placa, que não foi feita:
 
-- **IMPLEMENTADO**: há código integrado e teste correspondente;
-- **PARCIAL**: há uma parte funcional ou um esqueleto, mas o gerenciador ainda não cumpre o contrato completo;
-- **FASE 2/3**: é a solução projetada, ainda sem implementação. Numa apresentação, deve ser explicada no futuro, não como algo já executável.
+- **IMPLEMENTADO**: há código integrado e teste em simulação. A fase 2 e a fase 3 estão nesse caso. A execução na placa não foi feita;
+- **PARCIAL**: o kernel é monolítico em um arquivo, com separação lógica de serviços (item 27). O gerenciador correspondente existe.
 
 ### Visão geral e integração
 
@@ -308,7 +309,7 @@ HD e LCD são acessados por **intrínsecos** que o compilador expande para
 `LW`/`SW` em endereços MMIO. Exemplos:
 
 ```c
-st = loadHD(36, 1536);                 /* HD -> RAM */
+st = loadHD(31, 1536);                 /* HD -> RAM, janela do PID 0 */
 st = loadROM(cat_sector[idx], 3072);   /* HD -> IMEM */
 lcdshow(3, id, 0);                     /* tela RUN */
 dispatch();                            /* roda até a próxima trap */
@@ -453,7 +454,7 @@ Esses casos de corrida são verificados em `tb_lcd` e `tb_menu`.
 
 #### 15. O que o gerenciador de processos faz atualmente? — IMPLEMENTADO
 
-Há dez PCBs em arrays paralelos: estado, ID do programa, trio de código, se aquele PID já rodou e 18 palavras de contexto. O PID é o índice. `leaf_pid` vale 15 quando a folha está vazia e `cur_pid` guarda o último despachado. A opção 1 e a opção 2 usam o mesmo laço. A busca começa no PID seguinte e, com a fila vazia, o menu volta sem escrever em 4088.
+Há dez PCBs em arrays paralelos: estado, trio de código, se aquele PID já rodou e 18 palavras de contexto. O PID é o índice. `leaf_pid` vale 15 quando a folha está vazia e `cur_pid` guarda o último despachado. A opção 1 e a opção 2 usam o mesmo laço. A busca começa no PID seguinte e, com a fila vazia, o menu volta sem escrever em 4088.
 
 #### 16. Como é o escalonamento round-robin? — IMPLEMENTADO
 
@@ -475,7 +476,7 @@ Se houver somente um processo pronto, o `ctrl` fica em 2 e o timer desliga.
 #### 17. O que é um PCB e quais dados precisam ser salvos neste projeto? — IMPLEMENTADO
 
 PCB é o bloco de controle do processo. O kernel guarda dez posições
-com estado, ID do programa, trio de código, se já rodou e um contexto de 18 palavras:
+com estado, trio de código, se já rodou e um contexto de 18 palavras:
 
 ```text
 PC, $v0, $t0–$t9, $gp, $sp, $fp, $ra, $hi, $lo
@@ -514,35 +515,35 @@ do kernel em C-.
 
 ### Gerenciador de memória
 
-#### 20. O projeto usa paginação ou segmentação? Como a memória é gerenciada? — PARCIAL
+#### 20. O projeto usa paginação ou segmentação? Como a memória é gerenciada? — IMPLEMENTADO
 
-Ainda não há paginação, MMU ou segmentação dinâmica. A solução é
-**particionamento fixo com swapping explícito**:
+A gestão é particionamento fixo com swapping explícito da janela:
 
 - uma folha fixa de código em 3072–3839;
 - uma janela fixa de dados em 1536–2303;
 - três setores de dados no HD para cada PID, a partir de `31 + 3×PID`;
 - kernel e mailbox em regiões residentes.
 
-Na troca futura, as 768 palavras do PID atual serão gravadas nesse trio, e
-as do próximo serão carregadas na mesma janela. É uma forma simples de
-virtualização por sobreposição: todos os programas enxergam os mesmos
-endereços, mas recebem conteúdos diferentes.
+Na troca, quando o PID difere da folha, o kernel grava as 768 palavras de
+1536–2303 no trio `31 + 3×PID` de quem sai, se a folha não está vazia, e
+carrega nessa mesma janela o trio de quem entra. No primeiro despacho do PID
+a janela vem dos setores 61–63, sempre zerados. Todos os programas enxergam
+os mesmos endereços e recebem conteúdos diferentes.
 
-#### 21. Como duas instâncias do mesmo programa poderão ter dados independentes? — FASE 2
+#### 21. Como duas instâncias do mesmo programa têm dados independentes? — IMPLEMENTADO
 
-Elas podem compartilhar o mesmo setor de código, porque código é somente
-leitura, mas cada instância recebe PID, contexto e setor de dados próprios.
-Por exemplo:
+Elas compartilham o mesmo trio de código, porque código é somente
+leitura, e cada instância recebe PID, contexto e janela próprios.
+Por exemplo, dois fatoriais:
 
 ```text
-PID 2: código a partir do LBA 7, dados a partir do LBA 37
-PID 7: código a partir do LBA 7, dados a partir do LBA 52
+PID 2: código a partir do LBA 7, janela a partir do LBA 37 (31 + 3×2)
+PID 7: código a partir do LBA 7, janela a partir do LBA 52 (31 + 3×7)
 ```
 
-Ambas executam o fatorial carregado em 3072, porém a troca carrega em
-1536–2303 a janela correspondente ao PID. Assim, pilha, globais e
-registradores não se misturam.
+Ambas executam o código carregado em 3072–3839. A troca grava e recarrega
+1536–2303 a partir de `31 + 3×PID`. Pilha (`$sp` inicial 2303), globais
+(`$gp` 1536) e registradores ficam em janelas distintas.
 
 #### 22. Quais são as limitações de proteção de memória atuais? — IMPLEMENTADO
 
@@ -572,7 +573,7 @@ O hardware grava a causa em 4089: 2 (`HLT`), 3 (`IN`), 4 (`OUT`) e 5 (timer). A 
 
 ### Gerenciador de arquivos
 
-#### 25. Qual é a estrutura do sistema de arquivos projetado? — PARCIAL
+#### 25. Qual é a estrutura do sistema de arquivos? — IMPLEMENTADO
 
 É um catálogo simples e plano no setor 0 do HD:
 
@@ -581,7 +582,7 @@ palavras 0–3    assinatura, versão e capacidades
 palavras 4–19   8 diretórios: ativo e índice da palavra (0–7)
 palavras 20–83  16 arquivos: ativo, slot, ID e tamanho
 palavras 84–93  índice da palavra de cada programa nas posições 0–9
-palavras 94–99  zero; as posições 10–15 não têm palavra
+palavras 94–255 zero; as posições 10–15 não têm palavra
 ```
 
 Cada arquivo guarda ativo, diretório, ID e tamanho. Sua posição determina o
@@ -600,11 +601,11 @@ O setor 0 existe em `hd_image.txt` e o arranque o lê para o buffer 1280.
 o LBA calculado. Também publica o slot, o tamanho, a palavra do programa
 e as oito pastas. Apagar programa grava só o ativo desse lugar. Mover grava só o slot, renomear grava só o índice da palavra, e criar pasta grava o ativo e a palavra juntos.
 
-#### 26. Como funcionarão criar, renomear, mover e excluir? — FASE 3
+#### 26. Como funcionam criar, renomear, mover e excluir? — IMPLEMENTADO
 
 A placa não cria programa e não copia setores de código. Binário novo só
-entra pelo `hd_image.txt` no computador. As opções 1 e 2 só caminham e
-escolhem. Só a opção 3 grava o setor 0.
+entra pelo `hd_image.txt` no computador. As opções 1 e 2 só escolhem.
+A opção 3 grava o setor 0.
 
 - **Criar pasta**: um slot livre de 1 a 7 e uma das oito palavras. A oitava pasta ativa além da raiz é ERR, sem gravar.
 - **Renomear**: troca o índice da palavra. O ID do programa e o slot não mudam. A raiz não se renomeia.
@@ -619,6 +620,10 @@ Antes de gravar, o kernel lê o setor 0 inteiro para 1280, altera só as palavra
 ### Decisões de arquitetura
 
 #### 27. Como existe modularização se o kernel está em um único arquivo? — PARCIAL
+
+O selo fica parcial porque o kernel é monolítico em um único arquivo, com
+separação lógica de serviços. O gerenciador existe; o que não existe é
+compilação em vários arquivos C-.
 
 O C- não possui `#include`, linker, strings, `struct` ou compilação
 multi-arquivo. Por isso o kernel é monolítico fisicamente, mas separado
@@ -636,10 +641,10 @@ so/          -> kernel e documentação
 Não se deve duplicar Verilog dentro de `so/`; o kernel usa contratos MMIO
 oferecidos pelo processador.
 
-#### 28. Como será feita uma troca de contexto completa? — FASE 2
+#### 28. Como é feita uma troca de contexto completa? — IMPLEMENTADO
 
 A troca começa quando um processo de usuário termina, esgota o quantum ou
-executa `IN`/`OUT`. O fluxo projetado é:
+executa `IN`/`OUT`. O fluxo é:
 
 ```text
 1. hardware grava a causa em 4089 e o PC de retomada em 4088,
@@ -660,13 +665,13 @@ janela de dados do PID começa no setor `31 + 3×PID`, enquanto o código vem
 do trio associado ao programa. O kernel decide **quem** executar e move os
 setores; a rotina de trap só salva e restaura registradores.
 
-#### 29. Por que o timer deve contar apenas instruções de usuário? — FASE 2
+#### 29. Por que o timer conta apenas instruções de usuário? — IMPLEMENTADO
 
 O quantum mede quanto tempo de CPU cada processo recebeu. Contar instruções
 do kernel cobraria do processo o custo interno do SO e
 poderia interromper a própria rotina que está tentando salvar um contexto.
 
-Por isso, o timer será habilitado somente em modo usuário. Ele fica congelado
+Por isso, o timer só conta em modo usuário. Ele fica congelado
 durante:
 
 - execução do kernel, inclusive da rotina de trap;
@@ -674,10 +679,10 @@ durante:
 - atendimento bloqueante de `IN` ou `OUT`;
 - troca de contexto.
 
-Ao retornar de uma syscall, o mesmo PID continua com o saldo anterior. Ao
-retornar de uma interrupção de quantum, recebe um novo quantum quando voltar
-a ser escalonado. Isso separa a política de justiça do round-robin do custo
-de manutenção do sistema.
+Ao retornar de uma syscall, o mesmo PID continua com o saldo anterior, porque
+o kernel não reescreve `ctrl`. Na volta do quantum, o despacho que troca de
+PID recarrega o saldo em 50. Isso separa a política de justiça do round-robin
+do custo de manutenção do sistema.
 
 #### 30. Por que o kernel permanece residente e só existe uma folha de programa? — DECISÃO DE PROJETO
 

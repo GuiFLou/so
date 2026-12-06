@@ -12,7 +12,7 @@
 
 /* ----------------------------------------------------------------
  * Catalogo publicado a partir do setor 0.
- * Lugar 0 a 9: ativo, slot, ID, tamanho, palavra e primeiro LBA.
+ * Lugar 0 a 9: ativo, slot, ID, palavra e primeiro LBA.
  * Pastas 0 a 7: ativo e palavra. A raiz guarda 0 e a tela desenha RAIZ.
  * A opcao 1 usa o ID. O LBA e 1 + 3×lugar.
  * ---------------------------------------------------------------- */
@@ -20,10 +20,8 @@
 int cat_on[10];
 int cat_slot[10];
 int cat_id[10];
-int cat_size[10];
 int cat_word[10];
 int cat_sector[10];
-int cat_count;
 
 int dir_on[8];
 int dir_name[8];
@@ -37,8 +35,8 @@ int row_n;
 /* Dez PCBs. O PID é o índice. 0 livre, 1 pronto. pseen marca o primeiro
  * despacho, que carrega a janela zerada. O contexto é pctx[pid * 18 + k]. */
 int pstate[10];
-int pprog[10];
 int pcode[10];
+int pword[10];
 int pseen[10];
 int pctx[180];
 int chosen[10];
@@ -55,7 +53,6 @@ void init_catalog(void)
         cat_on[i] = 0;
         cat_slot[i] = 0;
         cat_id[i] = 0;
-        cat_size[i] = 0;
         cat_word[i] = 0;
         cat_sector[i] = 0;
         i = i + 1;
@@ -66,7 +63,6 @@ void init_catalog(void)
         dir_name[i] = 0;
         i = i + 1;
     }
-    cat_count = 0;
 }
 
 /* Le o setor 0. So troca os vetores publicados depois que o setor passa. */
@@ -75,7 +71,6 @@ int load_catalog(void)
     int st;
     int pos;
     int base;
-    int n;
     int sig;
 
     st = loadHD(0, 1280);
@@ -101,19 +96,15 @@ int load_catalog(void)
         pos = pos + 1;
     }
     pos = 0;
-    n = 0;
     while (pos < 10) {
         base = 1280 + 20 + (4 * pos);
         cat_on[pos] = mem_read(base);
         cat_slot[pos] = mem_read(base + 1);
         cat_id[pos] = mem_read(base + 2);
-        cat_size[pos] = mem_read(base + 3);
         cat_word[pos] = mem_read(1280 + 84 + pos);
         cat_sector[pos] = 1 + (3 * pos);
-        if (cat_on[pos] != 0) n = n + 1;
         pos = pos + 1;
     }
-    cat_count = n;
     return 0;
 }
 
@@ -301,7 +292,6 @@ int edit(int op, int x, int y)
     int val;
 
     st = 0;
-    place = 0;
     if (op < 4) {
         place = find_program(x);
         if (place == 0 - 1) st = 0 - 1;
@@ -416,7 +406,25 @@ void act_folder(int slot)
     }
 }
 
-/* RAIZ so entra. CRIAR, mover, renomear e apagar gravam uma palavra, ou duas na pasta nova. */
+/* VOLTA na primeira linha. fill_dirs de RUN, MLT e mover não passa por aqui. */
+void prefix_volta(void)
+{
+    int i;
+
+    i = row_n;
+    while (i > 0) {
+        row_kind[i] = row_kind[i - 1];
+        row_arg[i] = row_arg[i - 1];
+        row_draw[i] = row_draw[i - 1];
+        i = i - 1;
+    }
+    row_kind[0] = 0;
+    row_arg[0] = 0;
+    row_draw[0] = 0;
+    row_n = row_n + 1;
+}
+
+/* VOLTA volta ao menu. RAIZ entra. CRIAR, mover, renomear e apagar gravam. */
 void browse(void)
 {
     int mode;
@@ -428,8 +436,10 @@ void browse(void)
 
     while (1 == 1) {
         fill_dirs(1);
+        prefix_volta();
         mode = 19 + row_n;
         s = walk_screen(mode);
+        if (row_kind[s] == 0) return;
         if (row_kind[s] == 4) {
             if (free_slot() == 0) show_error();
             else {
@@ -450,39 +460,22 @@ void browse(void)
     }
 }
 
-int load_window(int sector)
+/* kind 0 lê a janela, 1 grava a janela, 2 lê o código. Três setores de 256. */
+int transfer_trio(int sector, int addr, int kind)
 {
+    int i;
     int st;
 
-    st = loadHD(sector, 1536);
-    if (st != 0) return st;
-    st = loadHD(sector + 1, 1792);
-    if (st != 0) return st;
-    st = loadHD(sector + 2, 2048);
-    return st;
-}
-
-int load_code(int sector)
-{
-    int st;
-
-    st = loadROM(sector, 3072);
-    if (st != 0) return st;
-    st = loadROM(sector + 1, 3328);
-    if (st != 0) return st;
-    st = loadROM(sector + 2, 3584);
-    return st;
-}
-
-int store_window(int sector)
-{
-    int st;
-
-    st = storeHD(sector, 1536);
-    if (st != 0) return st;
-    st = storeHD(sector + 1, 1792);
-    if (st != 0) return st;
-    st = storeHD(sector + 2, 2048);
+    i = 0;
+    while (i < 3) {
+        if (kind == 0) st = loadHD(sector, addr);
+        if (kind == 1) st = storeHD(sector, addr);
+        if (kind == 2) st = loadROM(sector, addr);
+        if (st != 0) return st;
+        sector = sector + 1;
+        addr = addr + 256;
+        i = i + 1;
+    }
     return st;
 }
 
@@ -495,7 +488,6 @@ void init_procs(void)
     i = 0;
     while (i < 10) {
         pstate[i] = 0;
-        pprog[i] = 0;
         pcode[i] = 0;
         pseen[i] = 0;
         k = 0;
@@ -523,14 +515,14 @@ void release_all(void)
     mem_write(4090, 0);
 }
 
-void spawn(int pid, int id, int sector)
+void spawn(int pid, int sector, int word)
 {
     int k;
     int b;
 
     pstate[pid] = 1;
-    pprog[pid] = id;
     pcode[pid] = sector;
+    pword[pid] = word;
     pseen[pid] = 0;
     b = pid * 18;
     k = 0;
@@ -558,6 +550,12 @@ int next_ready(void)
     return 0 - 1;
 }
 
+/* Modos 3, 14 e 15 usam a palavra gravada na criação do processo. */
+void show_pid(int pid, int mode)
+{
+    lcdshow(mode, pword[pid], pid);
+}
+
 /* Troca a folha quando o PID muda. Mesmo PID não mexe no disco nem no ctrl,
  * para o saldo do quantum sobreviver a IN e OUT. */
 int switch_to(int pid)
@@ -566,29 +564,30 @@ int switch_to(int pid)
     int n;
     int sec;
 
-    if (pid == leaf_pid) return 0;
-    if (leaf_pid != 15) {
-        sec = 31 + 3 * leaf_pid;
-        st = store_window(sec);
+    if (pid != leaf_pid) {
+        if (leaf_pid != 15) {
+            sec = 31 + 3 * leaf_pid;
+            st = transfer_trio(sec, 1536, 1);
+            if (st != 0) return st;
+        }
+        st = transfer_trio(pcode[pid], 3072, 2);
         if (st != 0) return st;
+        if (pseen[pid] == 0) sec = 61;
+        else sec = 31 + 3 * pid;
+        st = transfer_trio(sec, 1536, 0);
+        if (st != 0) return st;
+        pseen[pid] = 1;
+        leaf_pid = pid;
+        n = 0;
+        sec = 0;
+        while (sec < 10) {
+            if (pstate[sec] == 1) n = n + 1;
+            sec = sec + 1;
+        }
+        if (n > 1) mem_write(4090, 3);
+        else mem_write(4090, 2);
     }
-    st = load_code(pcode[pid]);
-    if (st != 0) return st;
-    if (pseen[pid] == 0) sec = 61;
-    else sec = 31 + 3 * pid;
-    st = load_window(sec);
-    if (st != 0) return st;
-    pseen[pid] = 1;
-    leaf_pid = pid;
-    n = 0;
-    sec = 0;
-    while (sec < 10) {
-        if (pstate[sec] == 1) n = n + 1;
-        sec = sec + 1;
-    }
-    if (n > 1) mem_write(4090, 3);
-    else mem_write(4090, 2);
-    lcdshow(3, pprog[pid], pid);
+    show_pid(pid, 3);
     return 0;
 }
 
@@ -625,10 +624,16 @@ int run_round(void)
         if (cause < 2) cause = 2;
         if (cause > 5) cause = 2;
         if (cause == 3) {
+            show_pid(pid, 14);
             v = input();
             pctx[b + 1] = v;
+            show_pid(pid, 3);
         }
-        if (cause == 4) output(pctx[b + 1]);
+        if (cause == 4) {
+            show_pid(pid, 15);
+            output(pctx[b + 1]);
+            show_pid(pid, 3);
+        }
         if (cause == 2) {
             pstate[pid] = 0;
             leaf_pid = 15;
@@ -660,7 +665,7 @@ void begin_round(int n)
     i = 0;
     while (i < n) {
         idx = find_program(chosen[i]);
-        spawn(i, chosen[i], cat_sector[idx]);
+        spawn(i, cat_sector[idx], cat_word[idx]);
         i = i + 1;
     }
     st = run_round();
