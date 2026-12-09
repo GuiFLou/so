@@ -106,7 +106,7 @@
 \imprimirfolhaderosto*
 
 \begin{resumo}
-Este relatório descreve o sistema operacional do processador MIPS-Lite. O núcleo fica residente na memória de instruções desde o \emph{reset}, gravado pela imagem de configuração da FPGA, e por isso não há BIOS. Pelo LCD a pessoa executa um programa, executa até dez ao mesmo tempo ou organiza o catálogo do disco. Parada, entrada, saída e o fim de uma fatia de 50 instruções de usuário devolvem o controle ao núcleo, que guarda um contexto de 18 palavras. Com mais de um processo pronto, a alternância circular troca a folha de código e a janela de dados pelo disco quando o ocupante muda. O mesmo ocupante não move setor, e o término não grava a janela de quem acabou. O catálogo cria pasta, renomeia, move e apaga. Um executável novo entra pela imagem de disco preparada no computador. A simulação lógica percorreu esses caminhos. A execução na FPGA continua pendente.
+Este relatório apresenta o desenvolvimento de um projeto de um sistema operacional para um processador MIPS-Lite, contendo gerenciamento de processos, memória, sistema de arquivos e dispositivos de entrada e saída. O sistema consiste em um kernel monolítico escrito em C-, organizado em um único arquivo, com escalonamento \emph{round-robin}, \emph{quantum} fixo e \emph{swapping} entre as memórias do processador e um disco rígido simulado em Verilog. A memória de instruções e a RAM possuem 4096 palavras; regiões protegidas mantêm somente um supervisor responsável pelos mecanismos necessários para restaurar o kernel durante troca de contexto com programas. O projeto utiliza até oito diretórios planos e dezesseis executáveis, inicia diretamente no kernel após o \emph{reset} e emprega chamadas de sistema bloqueantes para mediar a E/S dos programas.
 \noindent
 \textbf{Palavras-chave}: sistema operacional. processos. memória. sistema de arquivos. entrada e saída. MIPS-Lite.
 \end{resumo}
@@ -127,31 +127,33 @@ Este relatório descreve o sistema operacional do processador MIPS-Lite. O núcl
 
 \chapter{Introdução}
 
-Processador, memória e periféricos precisam de um dono. Quando cada programa mexe neles por conta própria, um sobrescreve o outro e o botão da placa deixa de ter um significado só. O sistema operacional fica no meio: decide quem usa a CPU, separa a memória, guarda o catálogo e é quem conversa com o LCD, com os interruptores e com os sete segmentos.
+Em um sistema como o de um computador, o Processador, a memória e os periféricos precisam ser compartilhados de forma controlada, pois sem uma camada intermediária, cada programa acessaria o \emph{hardware} por conta própria e o risco de conflito aumenta. O sistema operacional organiza o uso da CPU, reserva áreas de memória, mantém informações persistentes e oferece uma interface comum para a entrada e a saída.
 
-O processador é o MIPS-Lite das etapas anteriores, descrito em Verilog, com instruções de 32 bits e memórias separadas para dados e instruções. O software sai do compilador C- do projeto. O que a pessoa faz na placa, depois do \emph{reset}, cabe em três caminhos no LCD. O primeiro executa um programa. O segundo executa de um a dez, com preempção. O terceiro cria pasta, renomeia, move e apaga. Quando o programa pede um número ou mostra um resultado, o pedido volta ao núcleo, que é quem espera o botão.
+Devido a importância do entendimento desse sistema para o funcionamento de um computador, surge este projeto que define e desenvolve um sistema operacional para o processador MIPS-Lite implementado em Verilog. A arquitetura segue o MIPS, com instruções de 32 bits e memórias separadas para dados e instruções e o compilador C- do projeto analisa o código-fonte e gera o binário, sendo gravado no próprio disco rígido simulado do sistema.
 
-A forma do núcleo veio do que a máquina não tem. A memória de instruções cabe o núcleo e um programa por vez, então os demais ficam no disco e só entram na folha quando são despachados. A linguagem não tem estrutura nem cadeia de caracteres, então a tabela de processos são vetores de mesmo índice e o nome na tela sai de um catálogo fixo do controlador. O requisito original pedia uma BIOS, com autoteste e cópia do núcleo a partir do disco. Em 21 de setembro de 2026 isso foi deixado de lado, por prioridade: a imagem de configuração já traz o núcleo, e o \emph{reset} começa nele.
+O contrato do sistema substitui a ROM simples do processador por uma memória de instruções gravável e acrescenta disco rígido simulado, temporizador de \emph{quantum}, mecanismo de interrupção e registradores de controle acessíveis pelo kernel para possibilitar o gerenciamento dos recursos.
 
-O relatório nomeia a técnica a partir dessa restrição e, em seguida, registra a organização exercitada em simulação lógica. O mapa de endereços fica no capítulo do sistema.
+A construção do sistema operacional dá continuidade ao processador e ao compilador desenvolvidos anteriormente, onde ele surge com o papel de implementar mecanismos próprios para preservar contextos, alternar processos e transferir imagens para o disco.
+
+Por fim, a implementação será simulada em uma placa Intel FPGA, que permitirá verificar esses mecanismos diretamente, desde a instrução interrompida até a saída apresentada nos periféricos.
 
 \chapter[Objetivos]{Objetivos}
 
 \section{Geral}
 
-Documentar o projeto de um sistema operacional em C- que gerencia os recursos do processador MIPS-Lite, executa programas armazenados em um disco rígido simulado e oferece uma interface de seleção pelos dispositivos da placa FPGA.
+Desenvolver um sistema operacional em C- que gerencia os recursos do processador MIPS-Lite, executa programas armazenados em um disco rígido simulado e oferece uma interface de seleção pelos dispositivos de uma placa FPGA.
 
 \section{Específicos}
 
-Os objetivos específicos deste relatório são:
+Os objetivos específicos deste projeto são:
 
 \begin{itemize}
     \item estudar técnicas de gerenciamento de processos, memória, sistemas de arquivos e dispositivos de entrada e saída;
-    \item definir a organização monolítica do kernel, residente na memória de instruções desde o \emph{reset}, e os contratos com o processador;
-    \item especificar a execução individual e a multitarefa preemptiva com escalonamento por alternância circular;
+    \item definir a organização do kernel e seus contratos com o processador para gerenciamento de memória, arquivos, processos e periféricos;
+    \item especificar a execução individual e a multitarefa preemptiva com escalonamento \emph{round-robin};
     \item definir o contexto preservado durante a interrupção;
-    \item estabelecer o uso do disco simulado para programas e para a troca da janela de memória;
-    \item definir o catálogo gravável, com criação de pasta, renomeação, movimentação e remoção, e registrar que a criação de um executável novo não é feita na placa;
+    \item estabelecer o uso do disco simulado para programas e imagens de memória;
+    \item definir os diretórios e as operações de listagem, carregamento, renomeação, movimentação e remoção;
     \item registrar o mapa de memória e a organização da entrada e saída.
 \end{itemize}
 
@@ -159,142 +161,106 @@ Os objetivos específicos deste relatório são:
 
 \section{Sistemas Operacionais}
 
-O sistema operacional controla a execução dos programas e administra os recursos da máquina. Pode ser lido como uma máquina estendida, porque oferece abstrações mais simples que a interface direta do \emph{hardware}, e como um gerenciador de recursos, porque decide quando cada programa usa a CPU, a memória e os dispositivos \cite{tanenbaum2016}.
+O sistema operacional controla a execução dos programas e decide o uso da CPU, da memória e dos dispositivos. Tanenbaum descreve esse papel de duas formas: como máquina estendida, que oferece abstrações mais simples que o \emph{hardware}, e como gerenciador de recursos \cite{tanenbaum2016}.
 
-Há kernels monolíticos, microkernels e sistemas em camadas. No monolítico, os serviços executam no mesmo espaço e se chamam diretamente. A comunicação é uma chamada, e uma falha num serviço pode derrubar o resto. No microkernel, só o mecanismo mínimo permanece no núcleo; o restante conversa por mensagem \cite{silberschatz2015}.
-
-A placa tem um processador, duas memórias e um disco. Serviços separados pediriam vários processos de sistema e uma troca de mensagem que a linguagem não tem. O núcleo ficou monolítico: processos, memória, catálogo e entrada e saída estão na mesma unidade de compilação e no mesmo modo privilegiado. A imagem de configuração grava esse núcleo na memória de instruções.
+A organização do núcleo pode ser monolítica, em camadas ou baseada em microkernel. No kernel monolítico, os serviços compartilham o mesmo espaço e se chamam diretamente; no microkernel, apenas os mecanismos básicos permanecem no núcleo e o restante comunica-se por mensagens \cite{silberschatz2015}. O C- não liga múltiplos arquivos nem oferece estruturas, o que torna a comunicação por mensagens inviável neste projeto. Por isso o núcleo é monolítico e seus serviços de processos, memória, arquivos, E/S e menu convivem no mesmo arquivo.
 
 \section{Gerenciamento de Processos}
 
-Um processo é um programa em execução, acompanhado do estado necessário para que sua atividade possa ser interrompida e retomada. Além do código do programa, fazem parte desse estado o contador de programa, os registradores, a pilha e os dados utilizados durante a execução \cite{tanenbaum2016}. O sistema operacional mantém essas informações em uma estrutura denominada bloco de controle de processo, ou PCB. O índice dessa estrutura é o identificador de processo, ou PID.
+Um processo é um programa em execução, com o estado necessário para interromper e retomar sua atividade: código, contador de programa, registradores, pilha e dados \cite{tanenbaum2016}. O sistema operacional guarda essas informações no Bloco de Controle de Processo, ou PCB.
 
 \subsection{Estados de um processo}
 
-O sistema operacional representa a situação de cada processo por um estado. Os modelos usuais separam ao menos o pronto, o em execução e o bloqueado à espera de um evento. O término retira o processo do conjunto que disputa a CPU \cite{tanenbaum2016,silberschatz2015}.
-
-A entrada e a saída numéricas esperam o botão com a CPU parada nesse atendimento. Os outros prontos não rodam durante a espera, e também não precisam de um estado bloqueado: quando o botão chega, o mesmo processo segue. A tabela, de dez posições, guarda só livre e pronto. Quem ocupa a folha de código fica num registro à parte. O valor 15 nesse registro significa folha vazia, e não é um décimo primeiro processo. Quando o programa termina, a posição volta a livre.
+No kernel deste projeto, o vetor \texttt{proc\_state} representa os estados dos processos. O valor 0 indica uma posição livre na tabela, o valor 1 identifica um processo pronto e o valor 2 identifica o processo em execução. Ao final de um programa, sua posição é liberada e pode ser utilizada por um novo processo.
 
 \subsection{Escalonamento da CPU}
 
-O escalonador escolhe qual processo pronto deverá utilizar a CPU. Entre os algoritmos conhecidos estão o primeiro a chegar, primeiro a ser atendido, o menor processo primeiro, o escalonamento por prioridades e a alternância circular. Cada técnica favorece uma característica diferente, como simplicidade, tempo médio de espera ou capacidade de resposta \cite{silberschatz2015,stallings2018}.
+O escalonador escolhe qual processo pronto utilizará a CPU. Algoritmos como primeiro a chegar, menor processo e prioridades favorecem, respectivamente, simplicidade, menor espera média ou diferenciação entre tarefas \cite{silberschatz2015,stallings2018}. Neste projeto foi adotado o \emph{round-robin}, que alterna circularmente os processos após uma fatia de tempo denominada \emph{quantum}. Com isso, nenhum dos programas selecionados mantém a CPU indefinidamente \cite{arpaci2018}.
 
-No escalonamento por alternância circular, ou \emph{round-robin}, os prontos ficam numa fila circular. Cada um executa durante uma fatia denominada \emph{quantum} e, se ainda não terminou, volta ao fim da fila. Um programa só não retém a CPU sem limite \cite{arpaci2018}.
-
-Dez posições cabem numa varredura, e o identificador já é o índice. A fila é a própria tabela, percorrida a partir do PID seguinte ao último despachado, com volta de 9 para 0. A primeira posição pronta é a escolhida. Não há uma segunda estrutura de fila.
-
-\subsection{Quantum}
-
-Uma fatia muito curta multiplica a troca de contexto. Uma fatia muito longa se aproxima do escalonamento sem preempção \cite{stallings2018,arpaci2018}.
-
-O contador do temporizador tem seis bits, então a fatia cabe entre 1 e 63 instruções. O valor fixado no \emph{hardware} é 50 instruções de usuário concluídas. Ele só conta em modo usuário. Fica parado no núcleo, na troca de registradores, na cópia de um setor e na espera do botão. Com um único pronto, a preempção devolveria a CPU ao mesmo processo, e o temporizador fica desligado. Com mais de um, a fatia é rearmada. Na volta de uma entrada ou de uma saída o saldo restante permanece, porque o atendimento não é tempo do programa. No ensaio com dois fatoriais, a fatia disparou antes de os dois terminarem. Ela também é muito menor que o custo de trocar a folha: um setor sozinho ocupa o processador por 256 ciclos.
+O tamanho do \emph{quantum} influencia o funcionamento do sistema. Um valor muito pequeno aumenta o número de trocas de contexto e o custo de gerenciamento. Um valor muito grande aproxima o comportamento do escalonamento não preemptivo. Na arquitetura adotada, o \emph{quantum} é fixado em 50 instruções concluídas de usuário. Quando existe somente um processo pronto ou executando, o temporizador é desabilitado, pois uma preempção apenas devolveria a CPU ao mesmo processo.
 
 \subsection{Troca de contexto}
 
-A troca de contexto ocorre quando a CPU deixa de executar um processo e passa a executar outro. Para que o primeiro processo possa continuar posteriormente, seu estado deve ser armazenado no PCB ou em uma área reservada pelo sistema. Em seguida, o estado do próximo processo é restaurado \cite{tanenbaum2016}.
+A troca de contexto ocorre quando a CPU deixa de executar um processo e passa a executar outro. O estado do primeiro precisa ser armazenado para que sua execução possa ser retomada; em seguida, restaura-se o estado do próximo. Em geral, esse estado inclui o contador de programa, a pilha e os registradores usados pelo programa \cite{tanenbaum2016}.
 
-O que se preserva inclui o contador de programa, o ponteiro de pilha, os registradores de propósito geral, o endereço de retorno e os registradores especiais. Durante a troca, uma nova interrupção não pode modificar um contexto ainda incompleto. A operação não faz trabalho da aplicação, e sem ela não há multiprogramação.
-
-O compilador deste processador usa um conjunto fechado. O contexto tem 18 palavras: o contador de programa, o registrador de valor, dez temporários, a base dos dados, o ponteiro de pilha, o ponteiro de quadro, o endereço de retorno e os registradores de produto e de resto. O registrador zero fica de fora, porque a leitura dele é sempre zero. O rascunho da rotina que grava e restaura o contexto também fica de fora: se entrasse no conjunto salvo, a própria rotina o estragaria. A cópia de trabalho fica na memória de dados e a cópia permanente fica no bloco de controle. O intervalo está no mapa.
+Neste projeto, o conjunto salvo é o da ABI (\emph{Application Binary Interface} ou interface binária da aplicação) do compilador: o PC e 17 registradores, mais a imagem de RAM do processo. Pensando na segurança de cada processo e evitar conflitos de dados, enquanto o supervisor realiza essa transferência, o temporizador permanece desabilitado para que uma nova interrupção não altere um contexto incompleto.
 
 \section{Gerenciamento de Memória}
 
-O gerenciador de memória controla quais áreas estão ocupadas, associa essas áreas aos processos e impede que a alocação de um programa sobrescreva os dados de outro. Sistemas maiores podem utilizar memória virtual para oferecer a cada processo um espaço de endereçamento próprio, mesmo quando parte dele está armazenada em disco \cite{tanenbaum2016}.
+O gerenciador de memória controla quais áreas estão ocupadas de cada unidade de armazenamento, associa essas áreas aos processos e impede que a alocação de um programa sobrescreva os dados de outro. Sistemas maiores podem utilizar memória virtual para oferecer a cada processo um espaço de endereçamento próprio, mesmo quando parte dele está armazenada em disco \cite{tanenbaum2016}.
 
 \subsection{Partições fixas e variáveis}
 
-Na partição fixa, a memória é separada antes em regiões de tamanho conhecido. Cada processo ocupa uma região disponível. A implementação é simples, e sobra fragmentação interna quando o processo usa só parte do espaço \cite{tanenbaum2016,silberschatz2015}. Na partição variável, o tamanho acompanha o processo. A fragmentação interna cai, e aparecem buracos entre as áreas ocupadas.
-
-A memória de dados tem uma janela de 768 palavras e a de instruções tem uma folha do mesmo tamanho. Dois processos prontos não cabem juntos. A partição ficou fixa: todo programa nasce com a mesma base de dados e o código no mesmo início de folha, e o que ele não usa continua reservado. Partição variável pediria um alocador e relocação, e o compilador já soma a base da folha nos saltos absolutos.
+Partições fixas reservam regiões de tamanho conhecido e simplificam a alocação, embora desperdicem o espaço não utilizado dentro de cada região. Partições variáveis ajustam-se ao tamanho do processo, mas produzem espaços livres descontínuos e exigem algoritmos como \emph{first fit}, \emph{best fit} ou \emph{worst fit}. Como o MIPS-Lite não mantém vários processos simultaneamente na RAM substituível, cada programa recebe uma imagem fixa de 256 palavras armazenada no disco.
 
 \subsection{Paginação e segmentação}
 
-A paginação divide o espaço lógico e a memória física em blocos de tamanho fixo e traduz o endereço por uma tabela de páginas. A fragmentação externa cai, e o \emph{hardware} precisa dessa tradução \cite{arpaci2018,bryant2016}. A segmentação separa o programa em unidades lógicas de tamanho variável, como código, dados e pilha, cada uma com base e limite.
-
-Este processador não tem tradutor de endereço. Paginação e segmentação ficaram de fora. A proteção em modo usuário é um limite fixo sobre a janela de dados: fora dela, o armazenamento é descartado e a carga devolve zero.
+A paginação divide o espaço lógico e a memória física em blocos fixos relacionados por uma tabela de páginas, enquanto a segmentação utiliza regiões lógicas de tamanho variável, como código, dados e pilha. Ambas exigem tradução de endereços e estruturas adicionais no \emph{hardware} \cite{arpaci2018,bryant2016}. Como o processador não possui MMU, o projeto não utiliza essas técnicas e mantém os mesmos endereços lógicos sempre que uma imagem retorna à memória.
 
 \subsection{\emph{Swapping}}
 
-O \emph{swapping} transfere a imagem de um processo entre a memória principal e o disco. Cabe conhecer mais processos do que imagens residentes ao mesmo tempo, e o custo é o dos dados movidos, bem maior que uma troca de registradores \cite{tanenbaum2016}.
-
-A imagem movida é a janela fixa de 768 palavras. Quando o PID escolhido não é o ocupante da folha, a janela de quem sai vai para o disco, se a folha estava ocupada, e a folha de código é substituída no mesmo passo. Se o escolhido já está na folha, nenhum setor se move. O término não grava a janela de quem acabou: a posição é liberada e a folha fica vazia. O núcleo permanece residente e não entra nessa cópia.
+O \emph{swapping} transfere a imagem de um processo entre a memória principal e um armazenamento secundário. Com isso, o sistema pode conhecer mais processos do que aqueles residentes na RAM, ao custo de copiar um volume maior do que uma troca de registradores \cite{tanenbaum2016}. No MIPS-Lite, a RAM mutável de cada PID é gravada no disco antes da substituição, enquanto o código imutável é descartado da IMEM e recarregado a partir de sua cópia persistente.
 
 \section{Gerenciamento de Sistemas de Arquivos}
 
-Arquivos permitem armazenar informações de forma persistente. O sistema de arquivos define como os dados são identificados, organizados, localizados, lidos e modificados. Para isso, mantém metadados como nome ou identificador, tamanho, localização e estado de ocupação \cite{tanenbaum2016}.
+Arquivos guardam informação de forma persistente no disco rígido, no caso, simulado em Verilog. O sistema de arquivos identifica, localiza e altera esses dados a partir de metadados como identificador, tamanho, posição e ocupação \cite{tanenbaum2016}.
 
 \subsection{Organização de diretórios}
 
-Um diretório de nível único guarda todos os arquivos na mesma lista. Vários diretórios planos podem coexistir sem que um contenha o outro. O diretório hierárquico admite pasta dentro de pasta e exige caminho \cite{tanenbaum2016}.
-
-Oito diretórios planos bastam para o catálogo da placa, e a linguagem não tem cadeia para montar um caminho. A tela os chama de pastas. Não há pasta dentro de pasta. A raiz não se renomeia e não se apaga.
+Um diretório de nível único mantém todos os arquivos na mesma lista. Diretórios hierárquicos oferecem pastas e subpastas, mas exigem tratamento de caminhos e relações entre níveis. Como o sistema possui poucos executáveis e nomes numéricos, foram escolhidos oito diretórios planos independentes.
 
 \subsection{Métodos de alocação}
 
-Na alocação contígua, os blocos ficam em sequência. Basta o bloco inicial e o tamanho. O arquivo que cresce pode precisar mudar de lugar, e a remoção deixa buracos. Na alocação encadeada, cada bloco aponta o próximo. Na indexada, uma tabela guarda os endereços dos blocos \cite{silberschatz2015,arpaci2018}.
-
-Cada programa ocupa três setores contíguos, o tamanho da folha. O primeiro endereço lógico de bloco depende só da posição da entrada no catálogo. Apagar desativa a entrada e preserva a posição: compactar as seguintes mudaria o endereço de quem ficou. O trio de código continua no disco.
+Na alocação contígua, os blocos de um arquivo são armazenados em sequência, o que simplifica os acessos, mas dificulta seu crescimento. A alocação encadeada aceita blocos dispersos à custa do acesso aleatório, enquanto a indexada mantém uma estrutura adicional com os endereços dos blocos \cite{silberschatz2015,arpaci2018}. Como cada executável ocupa no máximo um setor e não cresce depois de importado, o projeto utiliza um setor fixo por arquivo.
 
 \subsection{Operações sobre arquivos}
 
-As operações fundamentais são criar, ler, atualizar e remover \cite{tanenbaum2016}. Ler, aqui, é listar as entradas ativas e carregar o programa escolhido na folha. Atualizar o conteúdo do executável não é feito na placa: o binário entra pela imagem de disco preparada no computador, e a interface não copia setores de código de um programa para outro. O que a interface atualiza é o catálogo. Renomear troca o índice da palavra exibida e deixa o identificador numérico. Mover troca só o diretório da entrada, e o endereço lógico permanece o da posição. Remover, depois de confirmação, zera o indicador de entrada ativa e deixa o trio no disco.
-
-Criar pasta ocupa uma posição livre de 1 a 7 e uma de oito palavras previstas. A oitava pasta além da raiz é recusada e nada é gravado. Apagar uma pasta vazia zera o indicador da pasta. Uma pasta com programa ativo é recusada, e o disco permanece como estava. A raiz não se renomeia e não se apaga. Antes de gravar, o núcleo lê o setor inteiro para uma área de rascunho, altera só as palavras afetadas e escreve o setor de volta. Só então republica o catálogo na memória. Cancelamento e erro não gravam.
+O sistema de arquivos precisa localizar executáveis e manter seus metadados. Para isso, o projeto oferece importação, listagem, carregamento, renomeação, movimentação e remoção. Essas operações atuam sobre o catálogo; o conteúdo do executável permanece inalterado depois de gravado.
 
 \section{Gerenciamento de Dispositivos de Entrada e Saída}
 
-Os dispositivos de entrada e saída apresentam velocidades e interfaces diferentes. O sistema operacional utiliza controladores e \emph{drivers} para esconder essas particularidades dos programas. Dessa forma, a aplicação solicita uma operação por uma interface conhecida, enquanto o kernel realiza a comunicação com o dispositivo \cite{love2010,stallings2018}.
+Os dispositivos de entrada e saída diferem em velocidade e interface. O sistema operacional esconde essas diferenças por meio de controladores e \emph{drivers}, de modo que o programa solicite a operação por uma interface conhecida e o kernel converse com o periférico \cite{love2010,stallings2018}.
 
 \subsection{E/S programada e interrupções}
 
-Na E/S programada, a CPU envia um comando e consulta o estado até o fim. É o \emph{polling}: simples, e o processador fica ocupado na espera \cite{stallings2018}. Com interrupção, o controlador avisa quando termina, e o processador pode fazer outro trabalho se o estado da tarefa interrompida tiver sido preservado.
+Na E/S programada, a CPU envia um comando e consulta o controlador até o término da operação. Esse \emph{polling} é simples, mas ocupa o processador durante a espera. Com interrupções, o controlador avisa o fim da operação e a CPU pode executar outra tarefa nesse intervalo, desde que preserve o estado interrompido.
 
-A entrada e a saída numéricas esperam o botão em modo privilegiado, com a CPU parada nesse atendimento. A cópia de um setor também é aguardada pela leitura do estado, com o processador congelado enquanto o disco trabalha. Os demais prontos esperam o fim. Não há interrupção de periférico: o fim da fatia e os pedidos de entrada e saída é que devolvem o controle ao núcleo.
+No projeto, \texttt{IN} e \texttt{OUT} geram interrupções, também chamadas de \emph{traps}, e o disco congela o PC até concluir o setor. Dessa forma, o kernel não faz \emph{polling} do HD, ele lê \texttt{hd\_status} uma vez ao retomar.
 
 \subsection{E/S mapeada em memória}
 
-Na entrada e saída mapeada em memória, os registradores dos controladores ocupam endereços do mesmo espaço das cargas e dos armazenamentos. Uma leitura ou uma escrita comum inicia comando, passa parâmetro e consulta estado. O processador precisa distinguir acesso à memória de acesso a periférico \cite{stallings2018}.
-
-Esses registradores ficam no topo do espaço de dados, acima da memória que o programa enxerga. Em modo usuário, a leitura devolve zero e a escrita é descartada. O programa de usuário não chega neles: a entrada e a saída dele viram desvio para o núcleo. O mapa está no capítulo do sistema.
+Na E/S mapeada em memória, os registradores dos controladores ocupam o mesmo espaço de endereços das instruções de carga e armazenamento. Leitura e escrita comuns passam, então, a iniciar comandos e consultar o estado do dispositivo \cite{stallings2018}. O disco, o temporizador e os demais controles do MIPS-Lite usam esse modelo nos endereços 4088 a 4095.
 
 \subsection{Acesso direto à memória}
 
-O acesso direto à memória, ou DMA, deixa um controlador copiar um bloco entre o dispositivo e a memória sem uma carga e um armazenamento da CPU por palavra. A CPU programa origem, destino e tamanho. O controlador copia e avisa o fim por estado ou por interrupção \cite{patterson2014}.
+O Acesso Direto à Memória, ou DMA, permite que um controlador copie um bloco entre o dispositivo e a memória sem que a CPU transporte cada palavra \cite{patterson2014}. O controlador de HD do projeto segue essa ideia de forma reduzida: recebe setor, endereço e comando, transfere 256 palavras uma por ciclo e devolve o processador somente ao terminar.
 
-O controlador do disco move um setor de 256 palavras por esse caminho. O núcleo programa o setor, o endereço-base e o comando, e lê o estado ao fim. A cópia de cada palavra fica com o controlador. O contador de programa permanece parado durante as 256 palavras e avança uma vez no fim, para que a instrução seguinte do núcleo execute uma única vez.
-
-\chapter{Definição do Sistema Operacional}
+\chapter{Desenvolvimento do Sistema Operacional}
 
 \section{Visão Geral}
 
-O sistema operacional é um kernel monolítico em C- para o processador MIPS-Lite \cite{silberschatz2015}. A linguagem não tem inclusão de outros fontes, ligação de várias unidades, estruturas nem cadeias de caracteres. O núcleo é uma única unidade de compilação, e cada bloco de controle é um conjunto de vetores com o mesmo índice.
+O sistema desenvolvido é um kernel monolítico escrito em C- para o processador MIPS-Lite \cite{silberschatz2015}, portanto os serviços de processos, memória, arquivos, entrada e saída e o menu convivem no mesmo arquivo e se chamam diretamente através de funções.
 
-A pessoa vê um LCD de duas linhas. \texttt{KEY[3]} avança, \texttt{KEY[2]} recua e \texttt{KEY[1]} confirma. Os interruptores e os sete segmentos atendem à entrada e à saída numérica, e quem conversa com o periférico é o núcleo, em modo privilegiado. O programa só pede.
+Para executar instruções dos programas de usuário e do sistema operacional, o processador distingue dois modos. No modo privilegiado, o núcleo acessa disco, tela, botões e temporizador, e decide qual programa ocupa a memória. No modo usuário, o programa fica restrito à própria área de dados. A parada, o pedido de entrada, o pedido de saída e o esgotamento da fatia de tempo, que é o estouro do \emph{quantum}, devolvem o controle ao núcleo.
 
-O corpo compilado tem 3017 palavras e ocupa os endereços 0 a 3016. De 3017 a 3070 a imagem traz instruções sem operação, 54 palavras, até fechar os doze setores residentes. A palavra 3071 é um salto para ela mesma. Se o contador atravessa o corpo e os nops, ele para nessa palavra e não cai na folha, que começa em 3072. O laço do menu não retorna, então a guarda é o limite, não um caminho da interface. A folha, 3072 a 3839, recebe um programa. De 3840 a 4095 a memória de instruções permanece em zero. O \emph{reset} começa em modo privilegiado, no endereço zero, sobre o núcleo já gravado. O arranque não faz autoteste e não copia o núcleo a partir do disco.
+O gerenciador de processos acompanha cada programa em execução, com identificador, estado e o contexto necessário para interromper e retomar. Em cada rodada cabem de um a dez processos. O escalonador alterna os prontos em \emph{round-robin}, e a CPU circula entre eles quando há mais de um programa.
 
-Em modo usuário, a parada, a entrada, a saída e o fim da fatia desviam para a palavra 3 do próprio núcleo. Os programas permanecem no disco até serem copiados para a folha. O catálogo do setor 0 é lido no arranque e a opção de arquivos pode gravá-lo.
+O gerenciador de memória separa a região residente do núcleo da faixa entregue ao programa, e há lugar para o código e os dados de um processo por vez, enquanto os demais permanecem no disco e retornam por \emph{swapping} quando o escalonador os escolhe.
 
-\section{Estado Atual e Alcance da Especificação}
+O gerenciador de arquivos mantém no disco o catálogo das pastas e dos executáveis, pelo qual o núcleo lista, localiza, renomeia, move e apaga. O conteúdo de um executável entra com a imagem do disco, e a interface altera o catálogo.
 
-Este capítulo descreve o núcleo e o \emph{hardware} exercitados em simulação lógica. O modo privilegiado, a fatia de 50 instruções, as \emph{traps}, a tabela de dez processos, a alternância circular e a troca da folha e da janela fazem parte desse sistema. A entrada e a saída privilegiadas atendem os interruptores e os sete segmentos. O catálogo é lido no arranque. A opção de arquivos cria pasta, renomeia, move e apaga.
+O gerenciador de entrada e saída é quem conversa com os periféricos: o menu usa a tela e os botões para navegação e interação do usuário com o sistema, enquanto a entrada e a saída numéricas do programa chegam como pedidos ao núcleo, que lê os interruptores e escreve os sete segmentos.
 
-Na opção de um programa, a área foi escolhida na raiz. Os interruptores receberam 4 e depois 6. A tela de saída mostrou o nome AREA, o PID 0 e a letra O, e os sete segmentos mostraram 12, que é \(4 \times 6 / 2\). A confirmação devolveu o menu, os segmentos apagaram e a base de dados do núcleo voltou a zero. Essa rodada passou pela entrada, pela saída e pela parada.
-
-Na opção de vários, a quantidade foi 2 e os dois programas foram o fatorial. As entradas foram 5 e 3. As saídas foram 120 e 6, em qualquer ordem. Os dois PIDs apareceram na tela de execução, o temporizador disparou antes do fim dos dois, e as janelas gravadas no disco ficaram diferentes. Com isso as quatro causas de \emph{trap} tiveram cena: entrada, saída, parada e fim da fatia.
-
-Na rodada dos dez, a quantidade foi 10 e cada programa foi o próximo da lista, com entradas pequenas. As saídas conferidas foram: área de 2 por 2 igual a 2; busca de 1 num vetor de seis 1, índice 5; fatorial de 1 igual a 1; o primeiro Fibonacci, 0; MDC de 4 e 2 igual a 2; média de cinco 2 igual a 2; primo com entrada 1, saída 1, porque o laço dos divisores não chega a rodar; potência \(2^1\) igual a 2; soma dos dígitos de 9 igual a 9; ordenação de dez 1, dez saídas 1. O menu voltou.
-
-A cópia de um setor para a folha segurou o contador durante as 256 palavras e o soltou uma vez no fim: a instrução seguinte executou, e não uma por palavra. No catálogo, recusar o apagar da área deixou o setor como estava; confirmar tirou a linha da lista e o trio continuou no disco. A oitava pasta além da raiz mostrou erro e não gravou.
-
-A execução na FPGA não foi feita. Existe um arquivo de configuração datado de 2 de dezembro de 2026. Não há, na pasta de saída, o relatório de síntese que confirmaria os blocos de memória embarcada. As três memórias já são descritas com leitura na borda de relógio e atributo de bloco de memória. A pendência é executar na placa e conferir esse relatório.
+As seções seguintes deste capítulo descrevem o menu, a arquitetura do núcleo, cada gerenciador, a montagem das imagens e a inicialização.
 
 \section{Menu no LCD}
 \label{sec:menu-lcd}
 
-O painel tem duas linhas de dezesseis caracteres. O texto sai de um catálogo fixo no controlador: o núcleo envia o modo, o identificador e o PID, e não envia caracteres. Não há instrução nova para o LCD. O formato da palavra e a regra da confirmação estão na \autoref{tab:mmio}. \texttt{KEY[3]} avança e \texttt{KEY[2]} recua quando a tela tem mais de um item e o processador não está parado numa entrada ou saída privilegiada. \texttt{KEY[1]} confirma a tela. Em modo usuário esse botão não confirma o LCD: o aperto que solta uma entrada ou uma saída entrega o dado e não muda o menu. \texttt{KEY[0]} é o \emph{reset} da placa, ativo em nível baixo. Zera o contador de programa, o banco de registradores e os registradores de controle. Não recarrega as memórias nem o disco, e o menu não o trata como tecla.
+O painel tem duas linhas de dezesseis caracteres. O texto sai de um catálogo fixo no controlador, e o núcleo envia só o modo, o identificador e o PID. Não há instrução nova para o LCD. O formato da palavra e a regra da confirmação estão na \autoref{tab:mmio}. \texttt{KEY[2]} avança e \texttt{KEY[3]} recua quando a tela tem mais de um item e o processador não está parado numa entrada ou saída privilegiada. \texttt{KEY[1]} confirma a tela só em modo privilegiado, e só quando a instrução corrente não é uma entrada nem uma saída. Em modo usuário o aperto é ignorado, porque a entrada e a saída de usuário não esperam botão; o aperto que solta uma entrada ou uma saída privilegiada entrega o dado e não confirma o menu.
 
-A \autoref{tab:lcd} lista as telas de modo fixo. A \autoref{tab:lcd-listas} lista as telas cuja quantidade de linhas depende do modo. Os modos 4, 6 e 8 continuam no controlador e o núcleo não os chama. O 4 é uma tela de aceite. O 6 é a lista antiga dos dez nomes, por índice. O 8 ainda escreve ARQUIVOS / FASE 3, de quando os arquivos eram uma fase futura. O caminho de arquivos é a opção 3 do menu.
+\texttt{KEY[0]} é o \emph{reset} da placa, ativo em nível baixo, e recoloca o contador de programa em zero e o processador em modo privilegiado. O banco de registradores vai a zero, e o ponteiro de pilha recebe 1023; a causa e o contador de retomada voltam a zero, o temporizador fica desligado com saldo 50, o contexto do LCD fica com PID 15, e o comando, o setor, a base e o estado do disco voltam a zero. Esse \emph{reset} não recarrega a memória de instruções, a memória de dados nem o conteúdo do disco, e o menu não o trata como tecla.
+
+A \autoref{tab:lcd} lista as telas de modo fixo, e a \autoref{tab:lcd-listas} lista as telas cuja quantidade de linhas depende do modo. Os modos 4, 6 e 8 continuam no controlador e o núcleo não os chama: o 4 é uma tela de aceite, o 6 desenha PROG, quatro dígitos do identificador e o nome do índice, e o 8 ainda escreve ARQUIVOS / FASE 3, de quando os arquivos eram uma fase futura. O caminho de arquivos é a opção 3 do menu.
 
 \begin{table}[H]
 \centering
@@ -310,7 +276,7 @@ A \autoref{tab:lcd} lista as telas de modo fixo. A \autoref{tab:lcd-listas} list
 3 & execução & 1 & RUN, o nome do programa e o PID em dígito \\
 4 & aceite & 1 & OK; o núcleo não chama \\
 5 & erro & 1 & ERR \\
-6 & lista antiga & 10 & PROG e um nome por índice; o núcleo não chama \\
+6 & lista antiga & 10 & PROG; na segunda linha, quatro dígitos do identificador e o nome do índice. O núcleo não chama \\
 7 & quantidade & 10 & QUANTOS, de 01 a 10 \\
 8 & aviso antigo & 1 & ARQUIVOS / FASE 3; o núcleo não chama \\
 9 & ação de programa & 3 & MOVER, RENOME ou APAGA \\
@@ -341,17 +307,17 @@ A \autoref{tab:lcd} lista as telas de modo fixo. A \autoref{tab:lcd-listas} list
 \legend{Fonte: Autor.}
 \end{table}
 
-Depois do \emph{reset}, e somente se o catálogo foi aceito, a primeira tela é a de boas-vindas. \texttt{KEY[1]} abre o menu. Cada aperto de seta troca a linha de baixo entre 1 RUN, 2 MLT e 3 ARQ.
+Depois do \emph{reset}, e somente se o catálogo foi aceito, a primeira tela é a de boas-vindas, e \texttt{KEY[1]} abre o menu. Cada aperto de seta troca a linha de baixo entre 1 RUN, 2 MLT e 3 ARQ.
 
-RUN abre a lista de pastas e, na pasta escolhida, a lista de programas. VOLTA, na lista de programas, volta às pastas e não inicia rodada. Não há volta ao menu sem escolher um programa. Confirmar um nome começa a mesma rodada de MLT, com um processo e com o temporizador desligado.
+RUN abre a lista de pastas e, na pasta escolhida, a lista de programas. VOLTA, na lista de programas, volta às pastas e não inicia rodada, e não há volta ao menu sem escolher um programa. Confirmar um nome começa a mesma rodada de MLT, com um processo e com o temporizador desligado.
 
-MLT abre QUANTOS, de 01 a 10. O valor é a posição mais um. Em seguida a pessoa escolhe essa quantidade de programas, cada um pelas pastas e pela lista. VOLTA na lista de programas não entra na contagem: a escolha recomeça nas pastas. Só quando a lista fecha o núcleo confere se todos os identificadores existem. Se algum não existe, a tela mostra ERR e nenhum processo é criado. Repetir um identificador é permitido. As instâncias compartilham o trio de código e recebem PID, contexto e janela próprios.
+MLT abre QUANTOS, de 01 a 10, e o valor é a posição mais um. Em seguida a pessoa escolhe essa quantidade de programas, cada um pelas pastas e pela lista; VOLTA na lista de programas não entra na contagem, e a escolha recomeça nas pastas. Só quando a lista fecha o núcleo confere se todos os identificadores existem: se algum não existe, a tela mostra ERR e nenhum processo é criado. Repetir um identificador é permitido, e as instâncias compartilham o trio de código e recebem PID, contexto e janela próprios.
 
-ARQ é a única opção que grava o setor 0. A lista de pastas começa em VOLTA, que devolve o menu e não grava. No fim da lista está CRIAR. Sobre uma pasta, as ações são entrar, renomear e apagar. Sobre um programa, mover, renomear e apagar. SIM ou NAO aparece somente antes de apagar. NAO deixa o disco como estava. A palavra exibida é uma das dez de programa ou uma das oito de pasta, e essa tela não tem volta: uma delas é escolhida. A raiz não se renomeia e não se apaga. As regras de gravação estão na \autoref{sec:arquivos}. RUN e MLT só escolhem programas e deixam o setor 0 como estava.
+ARQ é a única opção que grava o setor 0. A lista de pastas começa em VOLTA, que devolve o menu e não grava, e no fim da lista está CRIAR. Sobre uma pasta, as ações são entrar, renomear e apagar; sobre um programa, mover, renomear e apagar. SIM ou NAO aparece somente antes de apagar, e NAO deixa o disco como estava. A palavra exibida é uma das dez de programa ou uma das oito de pasta, e essa tela não tem volta, pois uma delas é escolhida. A raiz não se renomeia e não se apaga. As regras de gravação estão na \autoref{sec:arquivos}, enquanto RUN e MLT só escolhem programas e deixam o setor 0 como estava.
 
-O menu não usa as instruções de entrada e de saída. Essas operações ocorrem dentro da rodada. Enquanto o núcleo espera \texttt{KEY[1]} numa entrada ou saída privilegiada, as setas não andam.
+O menu não usa as instruções de entrada e de saída, pois essas operações ocorrem dentro da rodada. Enquanto o núcleo espera \texttt{KEY[1]} numa entrada ou saída privilegiada, as setas não andam.
 
-Os sete segmentos mostram, em decimal, o último resultado que o processo da tela imprimiu. HEX0 é a unidade. Isso só acontece nas telas de execução, de entrada e de saída, e só depois que esse processo imprimiu ao menos uma vez. Um zero impresso acende. Um processo que ainda não imprimiu deixa o visor apagado. Voltar ao menu apaga os segmentos e zera as dez marcas. O número do PID fica no LCD, ao lado do nome, e não nos segmentos. O campo de PID tem quatro bits. Na rodada os identificadores vão de 0 a 9 e a tela mostra o dígito. De 10 a 15 o controlador desenha um traço. O 15 também é a sentinela de folha vazia, e não é um processo em execução.
+Os sete segmentos mostram, em decimal, o último resultado que o processo da tela imprimiu, com HEX0 na unidade. O visor acende nas telas de execução, de entrada e de saída, depois que esse processo imprimiu ao menos uma vez, inclusive quando o valor impresso é zero. Quem ainda não imprimiu deixa o visor apagado. Voltar ao menu apaga os segmentos e zera as dez marcas. O PID aparece no LCD, ao lado do nome. O campo tem quatro bits: de 0 a 9 a tela mostra o dígito, e de 10 a 15 desenha um traço. O valor 15 é a sentinela de folha vazia.
 
 \section{Arquitetura do Kernel}
 
@@ -364,7 +330,7 @@ O núcleo é dividido nas seguintes camadas lógicas:
     \item \textbf{módulos do processador}: fornecem memória, disco, LCD, modo usuário, \emph{traps} e temporizador, descritos em Verilog.
 \end{enumerate}
 
-Essa separação é lógica, pois todos os serviços em C- são compilados como um único programa. Os módulos de \emph{hardware} pertencem ao projeto do processador, enquanto o código C- concentra os serviços executados pelo kernel. A \autoref{fig:camadas} resume as camadas.
+Essa separação é lógica, pois todos os serviços em C- são compilados como um único programa, e os módulos de \emph{hardware} pertencem ao projeto do processador, enquanto o código C- concentra os serviços executados pelo kernel. A \autoref{fig:camadas} resume as camadas.
 
 \begin{figure}[H]
 \centering
@@ -384,43 +350,43 @@ Essa separação é lógica, pois todos os serviços em C- são compilados como 
 \legend{Fonte: Autor.}
 \end{figure}
 
-O processador mantém um bit de modo. O \emph{reset} entra privilegiado, e o kernel permanece nesse modo. A escrita privilegiada no endereço 4088, com destino na folha, desce para usuário na mesma borda de relógio. Em modo usuário, carga e armazenamento só alcançam 1536--2303: fora da janela a escrita é descartada e a leitura devolve zero, inclusive na faixa de periféricos. A parada, a entrada, a saída e o fim do \emph{quantum} sobem de volta ao kernel. Essa distinção não traduz endereços. A memória de instruções não é alterada por armazenamento. O disco só aceita base de memória de instruções entre 3072 e 3584, de modo que um setor de código permanece dentro da folha e não alcança o kernel.
+O processador mantém um bit de modo. O \emph{reset} entra privilegiado, e o kernel permanece nesse modo até escrever, no endereço 4088, um destino dentro da folha. Nessa mesma borda de relógio o processador desce para usuário. Em modo usuário, carga e armazenamento só alcançam 1536--2303. Fora da janela, a escrita é descartada e a leitura devolve zero, inclusive na faixa de periféricos. A parada, a entrada, a saída e o fim do \emph{quantum} sobem de volta ao kernel. O bit de modo não traduz endereços, e armazenamento não altera a memória de instruções. O disco só aceita base de memória de instruções entre 3072 e 3584, então um setor de código permanece dentro da folha.
 
 \section{Gerenciamento de Processos}
 
-O gerenciamento de processos é a função aprofundada neste projeto. A imagem inicial publica dez programas, e o usuário seleciona de um a dez processos por rodada, podendo repetir o mesmo programa. A folha da vez e a janela de dados mantêm somente o ocupante corrente; as demais imagens ficam no disco. A opção 1 e a opção 2 usam o mesmo laço de despacho. O escalonamento é a alternância circular já apresentada \cite{arpaci2018}.
+O gerenciamento de processos é a função aprofundada neste projeto. A imagem inicial publica dez programas, e o usuário seleciona de um a dez processos por rodada, podendo repetir o mesmo programa. A folha da vez e a janela de dados mantêm somente o ocupante corrente, enquanto as demais imagens ficam no disco. A opção 1 e a opção 2 usam o mesmo laço de despacho, e o escalonamento é a alternância circular já apresentada \cite{arpaci2018}.
 
 \subsection{Bloco de Controle de Processo}
 
-Devido à ausência de estruturas em C-, cada campo do PCB é armazenado em um vetor. A posição de mesmo índice nos diferentes vetores representa um processo, e esse índice é o PID. Há dez posições. Cada uma guarda:
+Devido à ausência de estruturas em C-, cada campo do PCB é armazenado em um vetor, de forma que cada posição, das dez posições disponíveis, de mesmo índice nos diferentes vetores representa um processo, e esse índice é o PID. O disco entra nesse bloco pelo LBA (\emph{Logical Block Address}, endereço lógico de bloco), que é o número do setor, de 0 a 63. Cada executável ocupa três setores consecutivos, e o processo guarda o primeiro deles, dado por $1+3\times$~a posição da entrada, para localizar a imagem quando ela for copiada à folha. A trilha e o setor físico saem desse número na seção de arquivos. Cada posição guarda:
 
 \begin{itemize}
     \item o estado, 0 para livre e 1 para pronto;
-    \item o identificador numérico do programa;
     \item o primeiro LBA do trio de código;
+    \item o índice da palavra exibida no LCD;
     \item uma marca que permanece em zero até o primeiro despacho daquele PID;
     \item as 18 palavras de contexto, a partir do índice $18\times\mathrm{PID}$.
 \end{itemize}
 
-A tabela não tem um valor de estado para o processo que ocupa a folha. Esse ocupante fica em um registro à parte, e o valor 15 significa folha vazia. Outro registro guarda o último PID despachado, para que a busca comece no seguinte. Como \texttt{KEY[0]} não apaga a memória de dados, o kernel zera a tabela no início de cada rodada aceita, escreve 15 no registro da folha e escreve 9 no registro do último despacho. Com esse valor, a primeira escolha da rodada é o PID 0.
+A tabela não tem um valor de estado para o processo que ocupa a folha: esse ocupante fica em um registro à parte, e o valor 15 significa folha vazia. Outro registro guarda o último PID despachado, para que a busca comece no seguinte. Como \texttt{KEY[0]} não apaga a memória de dados, no início de cada rodada aceita o kernel zera o estado, o LBA, a marca e as 18 palavras, escreve 15 no registro da folha e escreve 9 no registro do último despacho. O índice da palavra não entra nesse zeramento, porque a criação o grava de novo. Com o último despacho em 9, a primeira escolha da rodada é o PID 0.
 
-O contexto preservado é o contador de programa, o registrador de valor, os dez temporários, a base dos dados, o ponteiro de pilha, o ponteiro de quadro, o endereço de retorno e os registradores de produto e de resto. São 17 registradores e o contador de programa. O registrador zero fica de fora. As bases de código e de dados não variam por processo: todos usam a folha 3072 e a janela 1536, e as cópias inativas ficam no disco.
+O contexto preservado reúne o contador de programa e 17 registradores: o de valor, os dez temporários, a base dos dados, o ponteiro de pilha, o ponteiro de quadro, o endereço de retorno e os de produto e de resto. O registrador zero fica de fora. Código e dados usam sempre os mesmos endereços, a folha em 3072 e a janela em 1536, e o que não está em execução permanece no disco.
 
-Ao criar um processo, o kernel marca o PID como pronto, guarda o identificador e o LBA, zera a marca de primeiro despacho e zera as 18 palavras, com o contador de programa em 3072. O prólogo do programa, já na folha, carrega a base dos dados com 1536 e o ponteiro de pilha com 2303. Os processos de uma rodada aceita recebem PIDs consecutivos a partir de 0. O mesmo executável pode originar mais de um processo, porque cada instância possui PID, contexto e janela próprios e aponta para o mesmo trio.
+Ao criar um processo, o kernel marca o PID como pronto, guarda o LBA e o índice da palavra, zera a marca de primeiro despacho e zera as 18 palavras, com o contador de programa em 3072. O identificador numérico serve para achar o LBA e a palavra antes da criação, e não entra no bloco. O prólogo do programa, já na folha, carrega a base dos dados com 1536 e o ponteiro de pilha com 2303. Os processos de uma rodada aceita recebem PIDs consecutivos a partir de 0, e o mesmo executável pode originar mais de um processo, porque cada instância possui PID, contexto e janela próprios e aponta para o mesmo trio.
 
 \subsection{Escalonador por alternância circular}
 
-A fila de prontos é o próprio vetor de dez posições. A busca parte do último PID despachado e examina as dez entradas a partir do seguinte, voltando de 9 para 0. A primeira posição pronta é a escolhida. Como o registro do último despacho começa em 9, a primeira escolha de uma rodada nova é o PID 0. Se nenhuma posição está pronta, o núcleo desliga o temporizador e devolve o menu, sem despachar outro processo.
+A fila de prontos é o próprio vetor de dez posições. A busca parte do último PID despachado e examina as dez entradas a partir do seguinte, voltando de 9 para 0, e a primeira posição pronta é a escolhida. Como o registro do último despacho começa em 9, a primeira escolha de uma rodada nova é o PID 0. Se nenhuma posição está pronta, o núcleo desliga o temporizador e devolve o menu, sem despachar outro processo.
 
-A fatia é de 50 instruções de usuário concluídas. Ao fim da 50ª, o \emph{hardware} gera a causa do temporizador. O PID permanece pronto e a busca segue. O registrador do temporizador, na \autoref{tab:mmio}, só aceita escrita privilegiada. Um bit liga a contagem nas próximas entradas em modo usuário. Outro recarrega o saldo em 50. Com mais de um pronto, o núcleo liga e recarrega. Com um só, desliga. Com a fila vazia, desliga e o menu volta. A entrada e a saída retomam o mesmo PID, sem disco e sem reescrever esse registrador, e o saldo permanece.
+A fatia é de 50 instruções de usuário concluídas. Ao fim da 50ª, o \emph{hardware} gera a causa do temporizador, o PID permanece pronto e a busca segue. O registrador do temporizador, na \autoref{tab:mmio}, só aceita escrita privilegiada. Um bit liga a contagem nas próximas entradas em modo usuário, e o outro recarrega o saldo em 50. Com mais de um pronto, o núcleo escreve 3, ligando a contagem e recarregando o saldo. Com um só, escreve 2: recarrega o saldo e deixa a contagem desligada. Com a fila vazia, escreve 0 e o menu volta. A entrada e a saída retomam o mesmo PID, sem disco e sem reescrever esse registrador, e o saldo permanece.
 
-O temporizador conta apenas instruções de usuário concluídas. Fica parado no núcleo, na rotina de troca de registradores, durante a transferência de setor e durante a espera de botão.
+O temporizador conta apenas instruções de usuário concluídas e fica parado no núcleo, na rotina de troca de registradores, durante a transferência de setor e durante a espera de botão.
 
-A troca de folha só ocorre quando o PID escolhido difere do ocupante. Se a folha não está vazia, a janela de quem sai vai para o trio de setores daquele PID. Em seguida entra o trio de código de quem chega. No primeiro despacho, a janela vem zerada dos setores limpos. Nos seguintes, vem do próprio PID. Depois o temporizador é escrito conforme a quantidade de prontos, a tela de execução mostra o identificador e o PID, e a folha passa a ser desse ocupante.
+A troca de folha só ocorre quando o PID escolhido difere do ocupante. Se a folha não está vazia, a janela de quem sai vai para o trio de setores daquele PID e, em seguida, entra o trio de código de quem chega. No primeiro despacho, a janela vem zerada dos setores limpos; nos seguintes, vem do próprio PID. Depois o temporizador é escrito conforme a quantidade de prontos, a tela de execução mostra a palavra do programa e o PID, e a folha passa a ser desse ocupante.
 
-Com a folha vazia, a troca move seis setores: três de código e três de janela. Se quem sai continua pronto, gravar a janela acrescenta três, e o total é nove. O mesmo ocupante não move setor. A parada libera o PID e marca a folha vazia sem gravar a janela de quem terminou. O seguinte, se houver, encontra a folha vazia. Contador de retomada fora da folha, ou causa fora das quatro previstas, segue o caminho da parada.
+Com a folha vazia, a troca move seis setores: três de código e três de janela. Se quem sai continua pronto, gravar a janela acrescenta três, e o total chega a nove. O mesmo ocupante não move setor. A parada libera o PID e marca a folha vazia sem gravar a janela de quem terminou, e o seguinte, se houver, encontra a folha vazia. Contador de retomada fora da folha, ou causa fora das quatro previstas, segue o caminho da parada.
 
-O fluxo de uma fatia, do desvio de usuário até a volta ao modo usuário, é o seguinte. Os endereços estão no mapa e na \autoref{tab:mmio}.
+O fluxo de uma fatia, do desvio de usuário até a volta ao modo usuário, é o seguinte, com os endereços no mapa e na \autoref{tab:mmio}.
 
 \begin{enumerate}
     \item em modo usuário, a parada, a entrada, a saída ou o fim da 50ª instrução grava a causa e o contador de retomada, passa a privilegiado e desvia para a palavra 3;
@@ -433,98 +399,95 @@ O fluxo de uma fatia, do desvio de usuário até a volta ao modo usuário, é o 
     \item o núcleo copia o contexto do bloco para a área de trabalho e entra na rotina de retorno; se o destino está na folha, o processador assume esse contador e desce para usuário na mesma borda.
 \end{enumerate}
 
-Se qualquer carga ou gravação da troca falha, a rodada é abortada. Todos os PIDs são liberados, a folha fica vazia, o temporizador é desligado e a tela mostra erro.
+Se qualquer carga ou gravação da troca falha, a rodada é abortada: todos os PIDs são liberados, a folha fica vazia, o temporizador é desligado e a tela mostra erro.
 
 \subsection{Interrupções e término}
 
-O \emph{hardware} grava no endereço 4089 quatro causas. Causas diferentes não coincidem no mesmo ciclo, porque as instruções são exclusivas e o temporizador dispara ao fim de uma instrução. A causa 2 é a parada de usuário e registra o próprio contador de programa. A causa 3 é a entrada e a causa 4 é a saída, ambas com o contador da instrução seguinte. A causa 5 é o fim da 50ª instrução de usuário concluída e registra o próximo contador. A causa 1 fica reservada, e o \emph{hardware} não a produz. \texttt{KEY[0]} não é causa: continua sendo o \emph{reset} da placa.
+O \emph{hardware} grava no endereço 4089 quatro causas, e causas diferentes não coincidem no mesmo ciclo, porque as instruções são exclusivas e o temporizador dispara ao fim de uma instrução. A causa 2 é a parada de usuário e registra o próprio contador de programa; a causa 3 é a entrada e a causa 4 é a saída, ambas com o contador da instrução seguinte; a causa 5 é o fim da 50ª instrução de usuário concluída e registra o próximo contador. A causa 1 fica reservada, e o \emph{hardware} não a produz. \texttt{KEY[0]} não é causa e continua sendo o \emph{reset} da placa.
 
-A entrada e a saída de usuário não esperam botão, não escrevem registrador de periférico e não tocam os sete segmentos. São pedidos atendidos pela \emph{trap}. Em modo privilegiado, as mesmas instruções acessam os interruptores e os sete segmentos. O núcleo espera \texttt{KEY[1]} uma vez e retoma o mesmo PID. Cada saída pausa uma única vez. A parada não pede outra confirmação. O resultado fica guardado para aquele PID. Nas telas de execução, de entrada e de saída, os sete segmentos o mostram de novo, se esse processo já imprimiu. O menu apaga o visor e zera as marcas. Durante a espera o temporizador está parado, porque o processador não está em modo usuário. O bloco de controle não tem estado bloqueado: a espera segura a CPU até o botão, e os demais prontos seguem depois que o mesmo PID é despachado de novo.
+A entrada e a saída de usuário não esperam botão, não escrevem registrador de periférico e não tocam os sete segmentos, pois são pedidos atendidos pela \emph{trap}. Em modo privilegiado, as mesmas instruções acessam os interruptores e os sete segmentos: o núcleo espera \texttt{KEY[1]} uma vez e retoma o mesmo PID; cada saída pausa uma única vez; e a parada não pede outra confirmação. O resultado fica guardado para aquele PID e, nas telas de execução, de entrada e de saída, os sete segmentos o mostram de novo, se esse processo já imprimiu; o menu apaga o visor e zera as marcas. Durante a espera o temporizador está parado, porque o processador não está em modo usuário. O bloco de controle não tem estado bloqueado, e a espera segura a CPU até o botão. Os demais prontos não correm nessa espera, nem na volta imediata, porque a entrada e a saída despacham de novo o mesmo PID, e a busca do próximo só ocorre na parada ou no fim da fatia.
 
-Em modo privilegiado, uma parada congela o contador de programa. Em modo usuário, a mesma instrução gera a causa 2. A rotina de retorno ao usuário termina em uma parada, que só executa quando o destino da escrita em 4088 está fora da folha e a escrita é ignorada. O término de um programa de usuário é a causa 2, que libera o PID. Com a fila vazia, o menu volta sem despachar outro processo.
+Em modo privilegiado, uma parada congela o contador de programa; em modo usuário, a mesma instrução gera a causa 2. A rotina de retorno ao usuário termina em uma parada, que só executa quando o destino da escrita em 4088 está fora da folha e a escrita é ignorada. O término de um programa de usuário é a causa 2, que libera o PID. Com a fila vazia, o menu volta sem despachar outro processo.
 
 \section{Gerenciamento de Memória}
 
-O processador utiliza arquitetura Harvard, com memória de instruções e memória de dados separadas. Ambas possuem 4096 palavras de 32 bits e endereçamento de 12 bits, de modo que o contador de programa avança de um. O kernel permanece em 0--3071, faixa que inclui o corpo compilado, as instruções sem operação e a guarda. A folha 3072--3839 e a janela de dados 1536--2303 são as regiões substituídas quando o ocupante muda. A \autoref{fig:mapa} mostra as três memórias lado a lado, fora de escala.
+O processador utiliza arquitetura Harvard: a memória de instruções e a memória de dados são separadas, e o disco é uma terceira memória. Cada uma das duas primeiras tem 4096 palavras de 32 bits; o endereço conta palavras, não bytes, e o contador de programa avança de um. O setor, nas duas memórias e no disco, tem 256 palavras. A \autoref{fig:mapa} coloca as três lado a lado, e as faixas curtas foram alongadas para o texto caber, embora o intervalo escrito ao lado de cada uma seja o tamanho real.
+
+O azul é o que fica com o sistema operacional, o laranja é o código do programa em execução, o verde são os dados dele e o roxo é o contexto da troca. O vermelho, no topo da memória de dados, é a entrada e saída mapeada em memória. O disco guarda o que não permanece residente, isto é, o catálogo, os executáveis e as janelas dos processos. As três colunas são percorridas a seguir, de cima para baixo, como na figura.
 
 \begin{figure}[H]
 \centering
 \caption{Mapa da memória de instruções, da memória de dados e do disco simulado}
 \label{fig:mapa}
-\newcommand{\regiao}[6]{%
-    \draw[#6] (#1,#2) rectangle ({#1+2.9},#3);
-    \node[font=\scriptsize, align=center] at ({#1+1.45},{(#2+#3)/2}) {#4};
-    \node[font=\tiny, left] at (#1,#2) {#5};
-}
-\begin{tikzpicture}
-% IMEM, 4096 palavras
-\node[font=\small\bfseries] at (1.45,7.0) {IMEM};
-\regiao{0}{0.0}{3.8}{kernel e guarda\\0--3071}{0}{}
-\regiao{0}{3.8}{5.4}{folha da vez\\(programa)}{3072}{fill=gray!15}
-\regiao{0}{5.4}{6.4}{reservado em zero}{3840}{}
-\node[font=\tiny, left] at (0,6.4) {4095};
-% RAM, 4096 palavras
-\node[font=\small\bfseries] at (5.45,7.0) {RAM};
-\regiao{4}{0.0}{1.3}{dados e pilha\\do kernel}{0}{}
-\regiao{4}{1.3}{2.1}{contexto}{1024}{}
-\regiao{4}{2.1}{2.8}{\emph{buffer} de setor}{1280}{}
-\regiao{4}{2.8}{4.4}{janela de dados\\1536--2303}{1536}{fill=gray!15}
-\regiao{4}{4.4}{5.8}{reservado}{2304}{}
-\regiao{4}{5.8}{6.4}{E/S}{4088}{}
-\node[font=\tiny, left] at (4,6.4) {4095};
-% HD, 64 setores
-\node[font=\small\bfseries] at (9.45,7.0) {HD (setores)};
-\regiao{8}{0.0}{0.7}{catálogo}{0}{}
-\regiao{8}{0.7}{3.2}{executáveis\\(trios 1--30)}{1}{fill=gray!15}
-\regiao{8}{3.2}{5.6}{janelas dos\\PIDs 0--9}{31}{}
-\regiao{8}{5.6}{6.4}{janela limpa}{61}{}
-\node[font=\tiny, left] at (8,6.4) {63};
-% Transferências por DMA
-\node[font=\scriptsize, align=center] at (5.45,-0.6) {DMA de um setor de 256 palavras: comando 1, 2 ou 3 (HD$\rightarrow$RAM, HD$\rightarrow$IMEM, RAM$\rightarrow$HD)};
-\end{tikzpicture}
+\includegraphics[width=\textwidth]{mapa_memoria_so.png}
 \legend{Fonte: Autor.}
 \end{figure}
 
 \subsection{Memória de instruções}
 
-A memória de instruções é gravável e possui duas portas. A porta de busca fornece ao processador a instrução indicada pelo contador de programa. A outra porta permite que o disco escreva um setor. Não há transferência da memória de instruções de volta para o disco: o código é recarregado do trio do programa, que não é automodificável.
+A memória de instruções é gravável e possui duas portas: a porta de busca fornece ao processador a instrução indicada pelo contador de programa, e a outra porta permite que o disco escreva um setor. Não há caminho de volta, pois o código do programa não é gravado da memória de instruções para o disco, porque o trio do executável não muda. A imagem de inicialização tem 4096 palavras e, de 3072 a 4095, traz zero; durante a execução, só a faixa do programa é preenchida.
 
-A imagem de inicialização tem 4096 palavras. O corpo compilado ocupa 0 a 3016. De 3017 a 3070 a imagem traz instruções sem operação, e a palavra 3071 é o salto para ela mesma, a guarda descrita na visão geral. De 3072 a 4095 a imagem traz zero. Durante a execução, a folha recebe o programa e o intervalo 3840 a 4095 permanece em zero. Os saltos absolutos e os saltos com ligação do programa de usuário já nascem somados a 3072. Os desvios condicionais continuam relativos. O núcleo não é retirado da memória para o programa executar.
+No topo da coluna, 3840 a 4095, há um setor reservado, que permanece em zero. O programa não entra aí. A base aceita para uma cópia de código termina em 3584, e um setor gravado a partir desse limite acaba em 3839, antes da faixa reservada.
 
-O \emph{hardware} desvia a \emph{trap} para a palavra 3, vetor fixo. A rotina de entrada ocupa as palavras 3 a 23. A de retorno ao usuário ocupa 24 a 44. A de entrada grava os 17 registradores e o contador de retomada na cópia de trabalho do processo, e salta para o ponto de volta do núcleo, guardado logo em seguida. A de retorno grava esse ponto, restaura os 17 registradores e escreve o contador de retomada no registrador que desce para usuário. Se o destino está na folha, o processador assume esse contador na mesma borda. Fora da folha a escrita é ignorada, e a parada que encerra a rotina congela o contador. A rotina não usa multiplicação nem divisão, para não alterar o produto e o resto do processo antes de restaurá-los. Antes de entrar na rotina de retorno, o núcleo guarda os próprios 17 registradores na segunda cópia e os restaura quando a \emph{trap} seguinte devolve o controle. A ordem das palavras está na subseção seguinte.
+No meio, 3072 a 3839, três setores, está o programa em execução, que é a única faixa da memória de instruções que o núcleo troca. Os saltos absolutos e os saltos com ligação do programa de usuário já nascem somados a 3072, e os desvios condicionais continuam relativos.
+
+Embaixo, 0 a 3071, doze setores, está o kernel residente. O corpo compilado ocupa 0 a 3016 e não fecha um número inteiro de setores, de forma que do endereço 3017 até o fim do décimo segundo setor sobram 55 palavras. As 54 primeiras, 3017 a 3070, são instruções sem operação, e a palavra 3071 é um salto para ela mesma. O preenchimento existe para a faixa do programa começar em 3072, endereço múltiplo de 256 e primeira base que o disco aceita na memória de instruções. Se o núcleo cresce, esse intervalo encolhe e a guarda continua na palavra 3071. Se o contador atravessa o corpo, percorre essas instruções sem efeito e para na guarda, sem entrar na faixa do programa. O laço do menu não retorna, e a guarda funciona como limite da imagem. Essa região fica residente o tempo todo: o núcleo permanece na memória enquanto o programa executa.
+
+O \emph{hardware} desvia a \emph{trap} para a palavra 3, dentro do kernel. A rotina de entrada ocupa as palavras 3 a 23, e a de retorno ao usuário ocupa 24 a 44. A de entrada grava os 17 registradores e o contador de retomada na cópia de trabalho do processo, e salta para o ponto de volta do núcleo, guardado logo em seguida. A de retorno grava esse ponto, restaura os 17 registradores e escreve o contador de retomada no registrador que desce para usuário. Se o destino está na faixa do programa, o processador assume esse contador na mesma borda; fora dela a escrita é ignorada, e a parada que encerra a rotina congela o contador. A rotina não usa multiplicação nem divisão, para não alterar o produto e o resto do processo antes de restaurá-los. Antes de entrar na rotina de retorno, o núcleo guarda os próprios 17 registradores na segunda cópia e os restaura quando a \emph{trap} seguinte devolve o controle. A ordem dessas palavras está na subseção da memória de dados.
 
 \subsection{Memória de dados}
 
-Os endereços de 0 a 1023 são dados e pilha do kernel. O \emph{reset} do banco de registradores põe o ponteiro de pilha em 1023. O prólogo do kernel o recoloca em 1015. A base dos dados do kernel permanece em zero.
+A coluna do meio também tem 4096 palavras. Em modo usuário, carga e armazenamento só alcançam a janela do programa. Fora dela, a escrita é descartada e a leitura devolve zero.
 
-Um programa de usuário usa a janela 1536 a 2303, de 768 palavras. A base dos dados do programa é 1536 e o topo da pilha é 2303. Não há realocação de dados dentro da janela: o programa já nasce com esses endereços. Das 768 palavras, 128 ficam reservadas à pilha. Dados estáticos acima de 640 palavras são recusados na compilação.
+No topo, 4088 a 4095, oito palavras, está o MMIO da figura, a entrada e saída mapeada em memória, e por esses endereços o núcleo alcança o disco, a tela, o temporizador e a interrupção. O papel de cada palavra está na \autoref{tab:mmio}. Em modo usuário essa faixa devolve zero na leitura e descarta a escrita.
 
-A região de contexto ocupa um setor inteiro, 1024 a 1279, para que uma transferência de disco não corte o contexto no meio. As palavras em uso são 1024 a 1059. A primeira é o contador de programa do processo. As dezessete seguintes são os registradores dele, na ordem do contexto: valor, dez temporários, base dos dados, pilha, quadro, retorno, produto e resto. A palavra seguinte é o ponto de volta do núcleo. As dezessete depois são os registradores do próprio núcleo. De 1060 a 1279 o resto do setor fica vazio de propósito: a causa, os identificadores e o saldo do temporizador vivem nos registradores de periférico e nas variáveis do núcleo, não nesse setor. A área de rascunho de um setor ocupa 1280 a 1535. De 2304 a 4087 a memória de dados permanece reservada, e 4088 a 4095 são a entrada e saída mapeadas. Em modo usuário, esses endereços devolvem zero na leitura e descartam a escrita.
+Logo abaixo, 2304 a 4087, a memória permanece reservada, sem uso, e a base aceita para uma cópia na memória de dados vai até 3832, ainda dentro dessa reserva, para que um setor de 256 palavras não invada o MMIO.
+
+De 1536 a 2303, três setores, está a janela, com os dados e a pilha do programa: a base dos dados é 1536 e o topo da pilha é 2303. Não há realocação dentro da janela, porque o programa já nasce com esses endereços. Das 768 palavras, 128 ficam reservadas à pilha, e dados estáticos acima de 640 palavras são recusados na compilação. Quando o ocupante muda, essa janela vai para os dados salvos do disco, descritos na subseção seguinte.
+
+De 1280 a 1535, um setor, está o \emph{buffer}, o rascunho de um setor no caminho do disco. O catálogo passa por aqui, pois o núcleo lê o setor 0 inteiro, altera as palavras da operação e só então grava o setor de volta. A faixa do programa e a janela não usam esse rascunho, e o controlador as copia direto, a partir do endereço-base.
+
+De 1024 a 1279, um setor, está o contexto, a cópia de trabalho dos registradores na troca. O setor inteiro existe para que uma transferência de disco não o corte no meio, e as palavras em uso são 1024 a 1059. A primeira é o contador de programa do processo, e as dezessete seguintes são os registradores dele, na ordem do contexto: valor, dez temporários, base dos dados, pilha, quadro, retorno, produto e resto. A palavra seguinte é o ponto de volta do núcleo, e as dezessete depois são os registradores do próprio núcleo. De 1060 a 1279 o resto do setor fica vazio de propósito, porque a causa, os identificadores e o saldo do temporizador vivem nos registradores de periférico e nas variáveis do núcleo, não nesse setor.
+
+Embaixo, 0 a 1023, quatro setores, estão os dados e a pilha do núcleo. O \emph{reset} do banco de registradores põe o ponteiro de pilha em 1023, e o prólogo do kernel o recoloca em 1015. A base dos dados do núcleo permanece em zero.
+
+\subsection{Disco}
+\label{sec:disco}
+
+O disco da \autoref{fig:mapa} tem 64 setores, de 0 a 63, e 16.384 palavras, e cada setor tem 256 palavras. O núcleo não está nesses setores, pois entra na memória de instruções pela imagem de configuração. As quatro faixas, de cima para baixo, são a janela limpa, os dados salvos, os programas e o catálogo.
+
+Os setores 61 a 63 são a janela limpa: nascem em zero e assim permanecem. No primeiro despacho de um PID, a janela de dados 1536--2303 é carregada desse trio.
+
+Os setores 31 a 60 são os dados salvos dos dez processos, três setores cada, e o trio do PID começa em $31+3\times\mathrm{PID}$. Quando o ocupante muda e a folha de código não está vazia, a janela de quem sai é gravada aqui. O término deixa a janela de quem acabou sem essa gravação.
+
+Os setores 1 a 30 são os programas, dez executáveis de três setores cada, e o primeiro endereço do programa na posição \(n\) é \(1+3n\). Na troca, o trio é copiado para 3072. A placa não reescreve esses setores, e um executável novo só entra pela imagem de disco preparada no computador.
+
+O setor 0 é o catálogo, a lista das pastas e dos programas, e é o único setor que a opção de arquivos grava, com a gravação pelo \emph{buffer} 1280--1535. As palavras desse setor estão na \autoref{sec:arquivos}.
 
 \subsection{Política de transferência}
 
-A organização é de partição fixa, com uma folha de código e uma janela de dados, e a multiprogramação faz o \emph{swapping} dessa janela \cite{tanenbaum2016,silberschatz2015}. Não há paginação nem unidade de gerenciamento de memória. A proteção existente é o modo usuário, o limite da janela e o limite de base do disco na memória de instruções.
+A organização é de partição fixa, com uma folha de código e uma janela de dados, e a multiprogramação faz o \emph{swapping} dessa janela \cite{tanenbaum2016,silberschatz2015}. Não há paginação nem unidade de gerenciamento de memória, e a proteção existente é o modo usuário, o limite da janela e o limite de base do disco na memória de instruções.
 
-O controlador move setores de 256 palavras, uma palavra por ciclo do processador, pela porta de escrita da memória. A troca ocorre com o kernel em modo privilegiado e com o temporizador parado. O kernel grava no disco a janela de quem sai quando a folha não está vazia, substitui a folha a partir de 3072 e restaura a janela de quem entra. O código residente em 0--3071 não é recarregado.
+O controlador move um setor de 256 palavras por vez, uma palavra por ciclo, pela porta de escrita da memória, e a troca ocorre com o núcleo em modo privilegiado e com o temporizador parado. Quando o PID escolhido não é o ocupante, o núcleo grava a janela de quem sai nos dados salvos daquele PID, se a folha não está vazia, substitui o programa a partir de 3072 e restaura a janela de quem entra. O kernel de 0 a 3071 não é recarregado, e o reservado 3840 a 4095 permanece em zero. O mesmo ocupante não move setor.
 
-A primeira carga de um PID usa a janela limpa, setores 61 a 63, sempre zerados. As cargas seguintes usam o trio que começa em $31+3\times\mathrm{PID}$, na faixa 31 a 60. O término pela causa 2 marca a folha vazia sem gravar a janela de quem acabou. Uma falha de disco nessa sequência aborta a rodada, como descrito no escalonador.
+A primeira carga de um PID usa a janela limpa da \autoref{sec:disco}, e as seguintes usam os dados salvos desse PID. O término pela causa 2 marca a folha vazia sem gravar a janela de quem acabou. Uma falha de disco nessa sequência aborta a rodada, como descrito no escalonador.
 
 \subsection{Contratos do compilador}
 
-O compilador tem dois alvos, e não há um terceiro só para o núcleo. O alvo padrão coloca o ponteiro de pilha em 1015 e gera os saltos a partir do endereço zero. É ele que compila o núcleo, e é o mesmo usado para rodar um programa isolado, sem o sistema, durante o desenvolvimento do compilador. O alvo de usuário coloca a base dos dados em 1536 e o ponteiro de pilha em 2303, e soma 3072 aos saltos absolutos e aos saltos com ligação. Os desvios condicionais permanecem relativos nos dois.
+O compilador tem dois alvos, e não há um terceiro só para o núcleo. O alvo padrão coloca o ponteiro de pilha em 1015 e gera os saltos a partir do endereço zero; é ele que compila o núcleo, e é o mesmo usado para rodar um programa isolado, sem o sistema, durante o desenvolvimento do compilador. O alvo de usuário coloca a base dos dados em 1536 e o ponteiro de pilha em 2303, e soma 3072 aos saltos absolutos e aos saltos com ligação, enquanto os desvios condicionais permanecem relativos nos dois.
 
-O alvo de usuário recusa imagem acima de 768 palavras e recusa acesso ao disco, ao LCD e às leituras e escritas privilegiadas da memória. Das 768 palavras da janela, 128 ficam para a pilha, e dados estáticos acima de 640 palavras são recusados. A profundidade das chamadas não é verificada: o MDC é recursivo, e a profundidade depende da entrada. Os programas do menu saem desse alvo e entram nos trios do disco. O programa isolado do alvo padrão não é essa imagem.
+O alvo de usuário recusa imagem acima de 768 palavras e recusa acesso ao disco, ao LCD e às leituras e escritas privilegiadas da memória. Das 768 palavras da janela, 128 ficam para a pilha, e dados estáticos acima de 640 palavras são recusados. A profundidade das chamadas não é verificada, porque o MDC é recursivo e a profundidade depende da entrada. Os programas do menu saem desse alvo e entram nos trios do disco, e o programa isolado do alvo padrão não é essa imagem.
 
-Os dois alvos começam com uma instrução sem operação cujo campo informa o tamanho total do código e recebem uma parada automática ao fim do corpo. Um programa de usuário ocupa no máximo três setores, 768 palavras, incluindo a instrução inicial e a parada final. O núcleo compilado tem 3017 palavras. A guarda da palavra 3071 fica fora desse corpo. O laço do menu não retorna ao chamador. O metadado de tamanho não reduz a transferência fixa de 256 palavras. Em modo privilegiado, a parada congela o contador de programa. No programa despachado, a mesma parada é a causa da \emph{trap} de término.
+Os dois alvos começam com uma instrução sem operação cujo campo informa o tamanho total do código e recebem uma parada automática ao fim do corpo. Um programa de usuário ocupa no máximo três setores, 768 palavras, incluindo a instrução inicial e a parada final. O núcleo compilado tem 3017 palavras, e a guarda da palavra 3071 fica fora desse corpo. O laço do menu não retorna ao chamador, e o metadado de tamanho não reduz a transferência fixa de 256 palavras. Em modo privilegiado, a parada congela o contador de programa; no programa despachado, a mesma parada é a causa da \emph{trap} de término.
 
-O núcleo lê e escreve a memória de dados por endereço para alcançar o contexto, a causa e o registrador do temporizador. Restaurar produto e resto também atualiza os registradores especiais do processador: sem isso, a divisão seguinte do processo veria o resto do núcleo. Antes de passar ao modo usuário, o núcleo guarda os próprios registradores na segunda cópia do contexto e os recupera quando a \emph{trap} seguinte devolve o controle.
+O núcleo lê e escreve a memória de dados por endereço para alcançar o contexto, a causa e o registrador do temporizador. Restaurar produto e resto também atualiza os registradores especiais do processador, pois, sem isso, a divisão seguinte do processo veria o resto do núcleo. Antes de passar ao modo usuário, o núcleo guarda os próprios registradores na segunda cópia do contexto e os recupera quando a \emph{trap} seguinte devolve o controle.
 
 \section{Sistema de Arquivos}
 \label{sec:arquivos}
 
-O disco simulado possui 8 trilhas, 8 setores por trilha e 256 palavras de 32 bits por setor. Sua capacidade é de 64 setores, 16.384 palavras ou 64 KiB. O software endereça o disco por LBA entre 0 e 63. A trilha é o quociente inteiro do LBA por 8, o setor na trilha é o resto dessa divisão e o deslocamento plano é o LBA multiplicado por 256, somado à palavra dentro do setor.
+O disco simulado tem 8 trilhas, 8 setores por trilha e 256 palavras de 32 bits por setor, num total de 64 setores, 16.384 palavras ou 64 KiB. Como cada LBA já nomeia um desses setores, a trilha é o quociente inteiro do LBA por 8, o setor na trilha é o resto dessa divisão, e o deslocamento plano é o LBA multiplicado por 256, somado à palavra dentro do setor.
 
-O setor zero é o catálogo. As palavras 0 a 93 carregam a estrutura, e as palavras 94 a 255 permanecem em zero. Não há contadores redundantes, soma de verificação nem compactação. O primeiro LBA do executável é $1+3\times$~posição da entrada. O campo de tamanho guarda a quantidade de palavras do programa, conforme a \autoref{tab:programas}. A \autoref{tab:catalogo} detalha o setor. A assinatura é a constante 20261013. A instrução só carrega imediato de 14 bits, então o núcleo monta esse valor em duas operações e confere a primeira palavra. Versão diferente de 1, capacidades diferentes de 8 e 16, ou uma entrada ativa nas posições 10 a 15, também recusam o catálogo: o trio dessas posições cairia sobre as janelas, que começam no setor 31. A tela mostra erro e o menu não abre.
+O setor zero é o catálogo: as palavras 0 a 93 carregam a estrutura, e as palavras 94 a 255 permanecem em zero. Não há contadores redundantes, soma de verificação nem compactação. O primeiro LBA do executável é $1+3\times$~posição da entrada. O campo de tamanho é a quarta palavra de cada entrada e guarda o número de palavras do binário sem a instrução inicial sem operação, conforme a \autoref{tab:programas}; essa instrução, na primeira palavra do trio, guarda o total, uma palavra a mais. O núcleo não lê o campo, e a transferência do programa continua em três setores. A \autoref{tab:catalogo} detalha o setor. A assinatura é a constante 20261013 e, como a instrução só carrega imediato de 14 bits, o núcleo monta esse valor em duas operações e confere a primeira palavra. Versão diferente de 1, capacidades diferentes de 8 e 16, ou uma entrada ativa nas posições 10 a 15, também recusam o catálogo: o trio dessas posições cairia sobre as janelas, que começam no setor 31. A tela mostra erro e o menu não abre.
 
 \begin{table}[H]
 \centering
@@ -548,7 +511,7 @@ O setor zero é o catálogo. As palavras 0 a 93 carregam a estrutura, e as palav
 \legend{Fonte: Autor.}
 \end{table}
 
-No arranque, o núcleo copia o setor 0 para a área de rascunho e publica, para as posições 0 a 9, o indicador de entrada ativa, o diretório, o identificador, o tamanho, a palavra exibida e o LBA, além das oito pastas. A recusa da assinatura, da versão, das capacidades e das posições 10 a 15 está no parágrafo anterior. A divisão dos 64 setores está na \autoref{tab:layout-disco}.
+Na inicialização, o núcleo copia o setor 0 para a área de rascunho e publica, para as posições 0 a 9, o indicador de entrada ativa, o diretório, o identificador, a palavra exibida e o LBA, além das oito pastas, enquanto o tamanho permanece só no setor. A recusa da assinatura, da versão, das capacidades e das posições 10 a 15 está no parágrafo anterior, e a divisão dos 64 setores está na \autoref{tab:layout-disco}.
 
 \begin{table}[H]
 \centering
@@ -568,7 +531,7 @@ No arranque, o núcleo copia o setor 0 para a área de rascunho e publica, para 
 \legend{Fonte: Autor.}
 \end{table}
 
-O código do kernel não está nesses setores. Ele é gravado na memória de instruções pela imagem de configuração da FPGA. Na imagem inicial do disco, somente a raiz está ativa. O índice de palavra guardado da raiz é 0, e a linha da raiz desenha RAIZ, não a palavra desse índice. Os outros sete diretórios estão inativos. As dez primeiras entradas de programa estão ativas, na raiz, com identificadores de 1 a 10 e os tamanhos da \autoref{tab:programas}. As posições 10 a 15 estão inativas. O programa AREA está no LBA 1, com identificador 1. O fatorial, FAT, está no LBA 7, com identificador 3.
+O código do kernel não está nesses setores, pois ele é gravado na memória de instruções pela imagem de configuração da FPGA. Na imagem inicial do disco, somente a raiz está ativa: o índice de palavra guardado da raiz é 0, e a linha da raiz desenha RAIZ, não a palavra desse índice, enquanto os outros sete diretórios estão inativos. As dez primeiras entradas de programa estão ativas, na raiz, com identificadores de 1 a 10 e os tamanhos da \autoref{tab:programas}, e as posições 10 a 15 estão inativas. O programa AREA está no LBA 1, com identificador 1, e o fatorial, FAT, está no LBA 7, com identificador 3.
 
 \begin{table}[H]
 \centering
@@ -581,38 +544,38 @@ O código do kernel não está nesses setores. Ele é gravado na memória de ins
 \midrule
 1 & 1 & 27 & AREA \\
 4 & 2 & 62 & BUSCA \\
-7 & 3 & 33 & FAT \\
-10 & 4 & 40 & FIB \\
+7 & 3 & 32 & FAT \\
+10 & 4 & 39 & FIB \\
 13 & 5 & 73 & GCD \\
-16 & 6 & 45 & MEDIA \\
-19 & 7 & 56 & PRIMO \\
+16 & 6 & 44 & MEDIA \\
+19 & 7 & 55 & PRIMO \\
 22 & 8 & 37 & POT \\
-25 & 9 & 43 & DIG \\
-28 & 10 & 161 & SORT \\
+25 & 9 & 42 & DIG \\
+28 & 10 & 160 & SORT \\
 \bottomrule
 \end{tabular}
 \legend{Fonte: Autor.}
 \end{table}
 
-Como a linguagem C- não possui cadeias de caracteres, a palavra exibida vem dos catálogos fixos do LCD: dez nomes de programa, de AREA a SORT, e oito nomes de pasta, de LAB a EXTRA, listados na \autoref{tab:lcd}. O identificador numérico do programa fica na faixa de 1 a 1023 e não muda quando a palavra exibida muda. Em uma entrada numérica, o valor zero significa voltar. O zero guardado no nome da raiz não tem esse sentido e não cancela a operação. Diretórios e programas usam índices de palavra distintos. O programa guarda a posição do diretório, e não a palavra exibida dele.
+Como a linguagem C- não possui cadeias de caracteres, a palavra exibida vem dos catálogos fixos do LCD: dez nomes de programa, de AREA a SORT, e oito nomes de pasta, de LAB a EXTRA, listados na \autoref{tab:lcd}. O identificador numérico do programa fica na faixa de 1 a 1023 e não muda quando a palavra exibida muda. Em uma entrada numérica, o valor zero significa voltar, mas o zero guardado no nome da raiz não tem esse sentido e não cancela a operação. Diretórios e programas usam índices de palavra distintos, e o programa guarda a posição do diretório, e não a palavra exibida dele.
 
-As opções 1 e 2, descritas na \autoref{sec:menu-lcd}, só escolhem programas e não gravam o catálogo. A opção 3 caminha por pastas e programas e aplica as operações abaixo. Antes de qualquer gravação, o núcleo lê o setor 0 inteiro para a área de rascunho, altera só as palavras afetadas e escreve o setor de volta. Só depois republica o catálogo na memória. Cancelamento e erro não gravam e não republicam.
+As opções 1 e 2, descritas na \autoref{sec:menu-lcd}, só escolhem programas e não gravam o catálogo, enquanto a opção 3 caminha por pastas e programas e aplica as operações abaixo. Antes de qualquer gravação, o núcleo lê o setor 0 inteiro para a área de rascunho, altera só as palavras afetadas e escreve o setor de volta, e só depois republica o catálogo na memória. Cancelamento e erro não gravam e não republicam.
 
 \begin{itemize}
-    \item \textbf{Listar}: percorrer as linhas ativas da pasta corrente. O terceiro campo da tela informa se a linha é voltar, raiz, pasta, programa ou criar.
-    \item \textbf{Carregar}: localizar o programa escolhido nas opções 1 e 2 e, na rodada, transferir o trio já existente para a folha. Essa carga não grava o catálogo e não copia o trio para outra posição do disco.
-    \item \textbf{Criar pasta}: ocupar uma posição livre de 1 a 7 e gravar uma das oito palavras. A oitava pasta além da raiz é recusada e nada é gravado.
-    \item \textbf{Renomear}: alterar só o índice da palavra exibida, no par do diretório ou nas palavras 84 a 93 do programa. O identificador numérico do programa permanece. A raiz não se renomeia.
-    \item \textbf{Mover}: alterar só o diretório da entrada. A posição no catálogo e o LBA permanecem.
-    \item \textbf{Apagar programa}: pedir confirmação. Se a resposta é sim, zerar somente o indicador de entrada ativa. O trio de código e o identificador permanecem no disco, a linha some da lista e o menu não restaura a entrada.
-    \item \textbf{Apagar pasta}: se a pasta está vazia, zerar o indicador de ativa. Se há programa ativo, mostrar erro e deixar o disco como estava. A raiz não se apaga.
+    \item \textbf{Listar}: na opção 3, a lista de pastas traz voltar, a raiz, as pastas ativas das posições 1 a 7 e criar, a lista de programas traz voltar e os programas ativos da pasta, e o terceiro campo informa se a linha é voltar, raiz, pasta, programa ou criar.
+    \item \textbf{Carregar}: localizar o programa escolhido nas opções 1 e 2 e, na rodada, transferir o trio já existente para a folha, sem gravar o catálogo e sem copiar o trio para outra posição do disco.
+    \item \textbf{Criar pasta}: ocupar uma posição livre de 1 a 7 e gravar uma das oito palavras; a oitava pasta além da raiz é recusada e nada é gravado.
+    \item \textbf{Renomear}: alterar só o índice da palavra exibida, no par do diretório ou nas palavras 84 a 93 do programa; o identificador numérico do programa permanece, e a raiz não se renomeia.
+    \item \textbf{Mover}: alterar só o diretório da entrada; a posição no catálogo e o LBA permanecem.
+    \item \textbf{Apagar programa}: pedir confirmação e, se a resposta é sim, zerar somente o indicador de entrada ativa; o trio de código e o identificador permanecem no disco, a linha some da lista e o menu não restaura a entrada.
+    \item \textbf{Apagar pasta}: se a pasta está vazia, zerar o indicador de ativa; se há programa ativo, mostrar erro e deixar o disco como estava; a raiz não se apaga.
 \end{itemize}
 
-A placa não cria executável novo nem copia setores de código. Essa é uma decisão do projeto: binário novo só entra pela imagem de disco preparada no computador. O conteúdo de um executável não é editado pela interface depois de entrar no catálogo. Cada processo usa a janela correspondente ao PID, por isso duas instâncias do mesmo executável preservam dados e contexto independentes. A reconfiguração da FPGA restaura a imagem inicial do disco. \texttt{KEY[0]} não restaura.
+A placa não cria executável novo nem copia setores de código, porque binário novo só entra pela imagem de disco preparada no computador. O conteúdo de um executável não é editado pela interface depois de entrar no catálogo. Cada processo usa a janela correspondente ao PID, por isso duas instâncias do mesmo executável preservam dados e contexto independentes. A reconfiguração da FPGA restaura a imagem inicial do disco, e \texttt{KEY[0]} não restaura.
 
 \section{Gerenciamento de Entrada e Saída}
 
-O kernel media a entrada e a saída no mesmo programa \cite{love2010}. O menu utiliza o LCD e os botões \texttt{KEY[3]}, que avança, \texttt{KEY[2]}, que recua, e \texttt{KEY[1]}, que confirma. Os interruptores e os sete segmentos atendem à entrada e à saída privilegiadas. O disco e o LCD utilizam registradores mapeados em memória \cite{stallings2018}. Os endereços estão na \autoref{tab:mmio}. Em modo usuário, a leitura desses endereços devolve zero e a escrita é descartada.
+O kernel media a entrada e a saída no mesmo programa \cite{love2010}. O menu utiliza o LCD e os botões \texttt{KEY[2]}, que avança, \texttt{KEY[3]}, que recua, e \texttt{KEY[1]}, que confirma, enquanto os interruptores e os sete segmentos atendem à entrada e à saída privilegiadas. O disco e o LCD utilizam registradores mapeados em memória \cite{stallings2018}, cujos endereços estão na \autoref{tab:mmio}. Em modo usuário, a leitura desses endereços devolve zero e a escrita é descartada.
 
 \begin{table}[H]
 \centering
@@ -627,42 +590,119 @@ O kernel media a entrada e a saída no mesmo programa \cite{love2010}. O menu ut
 4089 & Causa 2 na parada, com o próprio contador; causa 3 na entrada e causa 4 na saída, com o contador da instrução seguinte; causa 5 no fim da 50ª instrução de usuário, com o próximo contador. A causa 1 é reservada. Duas causas não coincidem no mesmo ciclo. \\
 4090 & Somente escrita privilegiada; a leitura devolve zero. O bit 0 liga o temporizador nas próximas entradas em modo usuário. O bit 1 recarrega o saldo em 50. O kernel escreve 3 com mais de um pronto, 2 com um só e 0 quando a fila acaba. \\
 4091 & Na escrita, o modo ocupa os bits 7 a 0, o identificador os bits 17 a 8 e o PID os bits 21 a 18. A leitura devolve esses campos, o índice da opção nos bits 26 a 22 e a confirmação no bit 27. Os bits 31 a 28 ficam em zero. Escrever o mesmo modo conserva o índice e só apaga uma confirmação que a leitura já observou, para que um aperto não se perca num redesenho. Trocar de modo zera o índice e a confirmação. As telas estão na \autoref{tab:lcd} e na \autoref{tab:lcd-listas}. A linguagem não tem operador de deslocamento; o gerador de código emite os deslocamentos e a máscara. \\
-4092 & Comando 0, nenhuma transferência; comando 1, disco para a memória de dados; comando 2, disco para a memória de instruções; comando 3, memória de dados para o disco. Não há cópia da memória de instruções para o disco. \\
+4092 & O registrador nasce em 0 e, nesse valor, não há transferência. Comando 1, disco para a memória de dados; comando 2, disco para a memória de instruções; comando 3, memória de dados para o disco. Não há cópia da memória de instruções para o disco. Escrever 0, ou outro valor fora de 1, 2 e 3, não transfere e põe o estado em 3. \\
 4093 & Seleciona o setor lógico, de 0 a 63. \\
-4094 & Define o endereço-base na memória. Na memória de instruções, a base aceita está entre 3072 e 3584. \\
+4094 & Define o endereço-base na memória. Na memória de instruções, a base aceita está entre 3072 e 3584. Na memória de dados, a base aceita vai de 0 a 3832. \\
 4095 & Somente leitura: 0 ocioso, 1 ocupado, 2 concluído e 3 erro. \\
 \bottomrule
 \end{tabular}
 \legend{Fonte: Autor.}
 \end{table}
 
-Para iniciar uma transferência, o núcleo escreve o setor, o endereço-base e o comando, nessa ordem, nos três registradores do disco. O controlador transfere o setor por acesso direto à memória \cite{patterson2014}. Captura os três parâmetros uma única vez, ignora um novo início enquanto ocupado, congela o contador de programa e os sinais comuns de escrita e transfere uma palavra por ciclo. Depois da 256ª palavra, encerra o comando, sinaliza a conclusão e deixa o contador avançar exatamente uma vez. Com o contador já liberado, o núcleo lê o estado. Enquanto está ocupado, repete a leitura. Concluído é sucesso. Erro ou ociosidade é falha. A janela de dados é movida em três setores, a partir da base da janela, e o código da folha também, a partir do início da folha.
+\subsection{Linha do tempo dos acessos mapeados}
 
-O estado do disco passa de 0 para 1 quando um comando válido é aceito e termina em 2 ou 3. O valor 2 indica que as 256 palavras foram transferidas. O valor 3 informa setor, endereço ou comando inválido. O temporizador não conta durante essa espera, porque o processador está congelado fora do modo usuário.
+O acesso mapeado neste projeto compreende oito palavras no topo da memória de dados, nos endereços 4088 a 4095. Uma escrita ou uma leitura nesses endereços não grava a memória de dados, pois o \emph{hardware} entrega o acesso ao registrador do periférico ou do controle. O núcleo, em C-, dispõe apenas de carga e de armazenamento; por isso o disco, a tela, o temporizador, a causa da interrupção e a descida ao modo usuário passam por esses endereços, e somente o modo privilegiado acessa esses registradores.
 
-O compilador converte a entrada e a saída numéricas nas instruções correspondentes, sempre com o valor no registrador de valor. Em modo usuário, essas instruções geram as causas de entrada e de saída e não tocam o periférico. Em modo privilegiado, acessam os interruptores e os sete segmentos e esperam \texttt{KEY[1]}. O núcleo atende a operação, grava ou lê o registrador de valor do contexto e despacha de novo o mesmo PID, sem mover setores e sem rearmar o temporizador. O saldo permanece. A caminhada do menu não usa essas instruções.
+\subsubsection{Cópia de um setor}
+
+A cópia de um setor percorre os registradores do disco na ordem em que o núcleo os escreve e, em seguida, na leitura do estado publicado pelo controlador. O controlador transfere as 256 palavras por acesso direto à memória \cite{patterson2014}. A janela de dados anda em três setores a partir da base da janela, e o código da folha anda em três setores a partir de 3072.
+
+\begin{enumerate}
+    \item O núcleo escreve em 4093 o setor lógico, de 0 a 63, e escolhe a posição do disco que participará da cópia.
+    \item O núcleo escreve em 4094 a base da transferência: na memória de instruções a base aceita vai de 3072 a 3584 e, na memória de dados, de 0 a 3832.
+    \item O núcleo escreve em 4092 o comando, depois do setor e da base. O comando 1 transfere do disco para a memória de dados, o comando 2 transfere do disco para a memória de instruções e o comando 3 transfere da memória de dados para o disco. O valor 0 não transfere.
+    \item O controlador lê uma única vez o setor, a base e o comando, e captura esses três valores; enquanto está ocupado, ignora um novo início. Se o comando, o setor e a base são válidos, congela o contador de programa e transfere 256 palavras, uma por ciclo, e o temporizador não conta nessa espera, porque o processador está congelado fora do modo usuário.
+    \item O controlador escreve em 4095 o estado 1 durante a transferência válida e o estado 2 ao terminar. Ao sinalizar a conclusão, deixa o contador de programa avançar uma única vez; o estado 2 permanece, e o registrador de comando conserva o valor escrito.
+    \item O controlador escreve em 4095 o estado 3 quando o comando, o setor ou a base são inválidos, sem passar pelo estado 1.
+    \item O núcleo lê 4095 e, enquanto lê 1, repete a leitura. O valor 2 é sucesso, e o valor 0 ou o valor 3 é falha.
+\end{enumerate}
+
+\subsubsection{Tela e botões do menu}
+
+Na tela do menu, a entrada dos botões chega ao núcleo pela leitura de 4091. O núcleo informa o modo, o identificador e o PID, enquanto o índice da opção e a confirmação são publicados pelo \emph{hardware}. A caminhada do menu não usa as instruções de entrada e de saída numéricas.
+
+\begin{enumerate}
+    \item O núcleo escreve em 4091 o modo nos bits 7 a 0, o identificador nos bits 17 a 8 e o PID nos bits 21 a 18, e não envia caracteres. Escrever o mesmo modo conserva o índice, enquanto trocar de modo zera o índice e a confirmação.
+    \item O \emph{hardware} atualiza, na mesma palavra, o índice da opção quando \texttt{KEY[2]} avança ou \texttt{KEY[3]} recua e a tela tem mais de um item.
+    \item O \emph{hardware} liga a confirmação, no bit 27, quando \texttt{KEY[1]} é acionado e a instrução corrente não é uma entrada nem uma saída.
+    \item O núcleo lê 4091 e toma conhecimento do aperto. A leitura devolve o modo, o identificador, o PID, o índice nos bits 26 a 22 e a confirmação no bit 27.
+\end{enumerate}
+
+\subsubsection{Descida ao modo usuário}
+
+A descida ao modo usuário é a escrita privilegiada do contador de programa em 4088, feita depois de restaurado o contexto do processo, e o mesmo passo retoma o processo corrente ao fim de uma entrada ou de uma saída numérica.
+
+\begin{enumerate}
+    \item O núcleo escreve em 4088 o contador de programa que está dentro da folha. Se o destino está entre 3072 e 3839, o \emph{hardware} assume esse contador e desce ao modo usuário na mesma borda. Fora da folha, a escrita é ignorada.
+\end{enumerate}
+
+\subsubsection{Fim da fatia}
+
+A fatia corresponde a 50 instruções concluídas em modo usuário; duas causas não coincidem no mesmo ciclo, e a causa 1 permanece reservada.
+
+\begin{enumerate}
+    \item O \emph{hardware} escreve em 4089 a causa 5 ao fim da 50ª instrução de usuário e guarda o próximo contador, que a leitura de 4088 devolve. Sobe ao modo privilegiado e desvia para a palavra 3.
+    \item O núcleo lê 4089 e reconhece a causa 5. O PID permanece pronto, e a busca escolhe o próximo processo.
+    \item O núcleo escreve em 4090 o valor 3 quando há mais de um processo pronto: liga o temporizador nas próximas entradas em modo usuário e recarrega o saldo em 50.
+    \item O núcleo escreve em 4090 o valor 2 quando há um único processo pronto: recarrega o saldo em 50 e deixa o temporizador desligado.
+    \item O núcleo escreve em 4090 o valor 0 quando a fila acaba, e o menu volta.
+\end{enumerate}
+
+\subsubsection{Entrada numérica}
+
+A entrada numérica não ocupa um desses oito endereços: os interruptores respondem à instrução de entrada em modo privilegiado, e os endereços 4088 e 4089 participam só como contador de retomada e causa. A entrada dos botões do menu é outra e chega pela leitura de 4091.
+
+\begin{enumerate}
+    \item O \emph{hardware} escreve em 4089 a causa 3 quando o processo em modo usuário executa a entrada, e guarda o contador da instrução seguinte, devolvido pela leitura de 4088. Sobe ao modo privilegiado e desvia para a palavra 3. Essa entrada de usuário não espera botão, não lê interruptor e não acende os sete segmentos.
+    \item O núcleo lê 4089, reconhece a causa 3 e lê 4088 para obter o contador de retomada.
+    \item A entrada privilegiada lê os interruptores pela própria instrução e espera \texttt{KEY[1]} uma única vez.
+    \item O núcleo escreve o número lido no registrador de valor do contexto daquele PID.
+    \item O núcleo escreve em 4088 o contador de retomada, e o \emph{hardware} assume esse contador e devolve o mesmo processo ao modo usuário na mesma borda. O núcleo não move setor e não reescreve 4090, e o saldo permanece.
+\end{enumerate}
+
+\subsubsection{Saída numérica}
+
+Na saída numérica, os sete segmentos respondem à instrução de saída em modo privilegiado, e a faixa mapeada participa da interrupção: a causa 4 fica em 4089 e o contador da instrução seguinte é lido em 4088.
+
+\begin{enumerate}
+    \item O \emph{hardware} escreve em 4089 a causa 4 quando o processo em modo usuário executa a saída, e guarda o contador da instrução seguinte. Sobe ao modo privilegiado e desvia para a palavra 3. Essa saída de usuário não toca os sete segmentos.
+    \item O núcleo lê 4089, reconhece a causa 4 e lê o registrador de valor do contexto, no qual está o número a exibir.
+    \item A saída privilegiada escreve o número nos sete segmentos e espera \texttt{KEY[1]} uma única vez.
+    \item O núcleo escreve em 4088 o contador de retomada, e o \emph{hardware} devolve o mesmo PID ao modo usuário na mesma borda; o núcleo não reescreve 4090, e o saldo permanece.
+\end{enumerate}
+
+\subsubsection{Parada}
+
+A parada do programa em modo usuário é a causa 2 e encerra esse processo.
+
+\begin{enumerate}
+    \item O \emph{hardware} escreve em 4089 a causa 2 e guarda o contador da própria instrução de parada, devolvido pela leitura de 4088. Sobe ao modo privilegiado e desvia para a palavra 3.
+    \item O núcleo lê 4089, libera o PID e marca a folha vazia; não grava a janela de quem terminou e não escreve em 4088 para retomar esse PID.
+\end{enumerate}
+
+Em modo usuário, carga e armazenamento só alcançam a janela de 1536 a 2303; fora dessa janela, inclusive na faixa de 4088 a 4095, a escrita é descartada e a leitura devolve zero. O programa apenas pede a operação, e quem escreve nesses endereços é o núcleo, em modo privilegiado.
 
 \section{Construção das Imagens Iniciais}
 
-A imagem de instruções e a imagem de disco são montadas no computador, antes da configuração da FPGA. O núcleo é compilado no alvo padrão. As 3017 palavras ocupam o começo da imagem de instruções. Em seguida vêm as instruções sem operação até a palavra 3070, o salto de guarda na 3071 e zero até 4095. Os dez programas são compilados no alvo de usuário e gravados nos trios da \autoref{tab:programas}, cada um no começo do seu trio, com o restante das 768 palavras em zero. O setor 0 recebe o catálogo. As janelas 31 a 60 e a janela limpa 61 a 63 nascem zeradas. O binário avulso do alvo padrão, usado para ensaiar o compilador sem o sistema, não entra nessas imagens.
+A imagem de instruções e a imagem de disco são montadas no computador, antes da configuração da FPGA. O núcleo é compilado no alvo padrão, e as 3017 palavras ocupam o começo da imagem de instruções. O intervalo seguinte, até a palavra 3070, é preenchido com instruções sem operação para completar os doze setores do núcleo, e a palavra 3071 recebe o salto de guarda. De 3072 a 4095 a imagem de inicialização traz zero. Os dez programas são compilados no alvo de usuário e gravados nos trios da \autoref{tab:programas}, cada um no começo do seu trio, com o restante das 768 palavras em zero. O setor 0 recebe o catálogo, e as janelas 31 a 60 e a janela limpa 61 a 63 nascem zeradas. O binário avulso do alvo padrão, usado para ensaiar o compilador sem o sistema, não entra nessas imagens.
 
-O relógio da placa é de 50~MHz. O divisor da CPU conta 5000 ciclos desse relógio e inverte o sinal; o período da CPU leva duas inversões, então a frequência prevista é \(50\,\mathrm{MHz}/(2 \times 5000)\), cerca de 5~kHz. A execução na FPGA não foi feita, então esse valor é o do projeto, não uma medida. O ensaio de simulação encurta o divisor, o tempo de \emph{debounce} dos botões e as esperas do LCD. Existe um arquivo de configuração datado de 2 de dezembro de 2026. Não há, na pasta de saída, o relatório de síntese que confirmaria os blocos de memória embarcada. As três memórias já são descritas com leitura na borda de relógio e atributo de bloco de memória.
+O relógio da placa é de 50~MHz. O divisor da CPU conta 5000 ciclos desse relógio e inverte o sinal; o período da CPU leva duas inversões, então a frequência prevista é \(50\,\mathrm{MHz}/(2 \times 5000)\), cerca de 5~kHz. A execução na FPGA não foi feita, então esse valor é o do projeto, não uma medida. O ensaio de simulação encurta o divisor, o tempo de \emph{debounce} dos botões e as esperas do LCD. Existe um arquivo de configuração datado de 2 de dezembro de 2026 e não há, na pasta de saída, o relatório de síntese que confirmaria os blocos de memória embarcada. As três memórias já são descritas com leitura na borda de relógio e atributo de bloco de memória.
 
 \section{Inicialização e Fluxo de Execução}
 
-O arranque percorre os passos seguintes:
+A inicialização percorre os passos seguintes:
 
 \begin{enumerate}
     \item o \emph{reset} coloca o contador de programa em zero, em modo privilegiado, sobre o kernel já gravado na memória de instruções;
     \item o prólogo recoloca o ponteiro de pilha em 1015;
-    \item o kernel zera os dez PCBs, põe 15 no registro da folha e 9 no registro do último despacho;
+    \item o kernel zera o estado, o LBA, a marca e as 18 palavras de contexto dos dez processos, põe 15 no registro da folha e 9 no registro do último despacho;
     \item o núcleo lê o setor 0 para a área de rascunho e valida a assinatura, a versão, as capacidades e as posições 10 a 15; se a leitura ou a validação falha, a tela mostra erro e o menu não abre;
     \item com o catálogo aceito, a tela de boas-vindas espera \texttt{KEY[1]} e o menu oferece as três opções.
 \end{enumerate}
 
-Na opção 1, o núcleo guarda um identificador e inicia a rodada com um processo. Na opção 2, guarda de um a dez e só então resolve todos. Um identificador ausente mostra erro e não cria processo. Quando a lista é aceita, a tabela é zerada de novo, os processos nascem a partir do PID 0 e o despacho segue em alternância circular. Cada despacho copia o contexto do bloco para a área de trabalho e entra na rotina de retorno. Na volta, a área de trabalho volta ao bloco, a causa é tratada e a busca escolhe o próximo pronto. Sem pronto, o temporizador é desligado e o menu volta, sem despacho.
+Na opção 1, o núcleo guarda um identificador e inicia a rodada com um processo; na opção 2, guarda de um a dez e só então resolve todos. Um identificador ausente mostra erro e não cria processo. Quando a lista é aceita, o estado, o LBA, a marca e o contexto são zerados de novo, os processos nascem a partir do PID 0 e o despacho segue em alternância circular. Cada despacho copia o contexto do bloco para a área de trabalho e entra na rotina de retorno; na volta, a área de trabalho volta ao bloco, a causa é tratada e a busca escolhe o próximo pronto. Sem pronto, o temporizador é desligado e o menu volta, sem despacho.
 
-\texttt{KEY[0]} reinicia o contador de programa, o banco de registradores e os registradores de controle, e o processador recomeça em modo privilegiado no endereço zero. Não recarrega a memória de instruções, a memória de dados nem o disco, e não é uma tecla de cancelamento do menu. Como a memória de dados sobrevive a esse \emph{reset}, o kernel zera a tabela ao recomeçar. O catálogo e os executáveis do disco permanecem os da imagem carregada na configuração da FPGA, inclusive as alterações já gravadas no setor 0, até uma nova configuração.
+\texttt{KEY[0]} recoloca o contador de programa em zero, põe o ponteiro de pilha em 1023, zera os demais registradores do banco e restaura os registradores de controle: modo privilegiado, temporizador desligado com saldo 50, PID do LCD em 15 e estado do disco em zero. O processador recomeça no endereço zero, sem recarregar a memória de instruções, a memória de dados nem o conteúdo do disco, e \texttt{KEY[0]} não é uma tecla de cancelamento do menu. Como a memória de dados sobrevive a esse \emph{reset}, o kernel zera estado, LBA, marca e contexto ao recomeçar. O catálogo e os executáveis do disco permanecem os da imagem carregada na configuração da FPGA, inclusive as alterações já gravadas no setor 0, até uma nova configuração.
 
 \section{Técnicas e Algoritmos Selecionados}
 
@@ -692,7 +732,7 @@ Inicialização & Kernel presente no \emph{reset} & Imagem de configuração da 
 
 \chapter{Conclusão}
 
-A simulação mostrou o sistema em uso. Na área, as entradas 4 e 6 produziram 12 nos sete segmentos e o menu voltou com o visor apagado. Dois fatoriais, com entradas 5 e 3, produziram 120 e 6, alternaram o PID na tela e dispararam o temporizador antes de terminar. Os dez programas da lista, com as entradas pequenas do ensaio, devolveram a saída prevista de cada um e o menu reapareceu. Recusar o apagar deixou o disco quieto; confirmar tirou a linha e conservou o trio.
+A simulação mostrou o sistema em uso. Na área, as entradas 4 e 6 produziram 12 nos sete segmentos e o menu voltou com o visor apagado. Dois fatoriais, com entradas 5 e 3, produziram 120 e 6, alternaram o PID na tela e dispararam o temporizador antes de terminar. Na rodada dos dez, as saídas conferidas foram a área 2, a busca no índice 5, o fatorial 1, o Fibonacci 0, o máximo divisor 2, a média 2, o primo 1, a potência 2, a soma dos dígitos 9 e dez valores 1 na ordenação. O menu reapareceu. Recusar o apagar deixou o disco quieto; confirmar tirou a linha e conservou o trio.
 
 A execução na placa continua aberta. O arquivo de configuração é de 2 de dezembro de 2026 e não veio acompanhado do relatório de síntese, então o uso dos blocos de memória embarcada ainda não foi conferido fora do fonte.
 

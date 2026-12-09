@@ -10,13 +10,6 @@
  *   - Retorno de erro: 0 - 1  (equivale a -1)
  * ================================================================ */
 
-/* ----------------------------------------------------------------
- * Catalogo publicado a partir do setor 0.
- * Lugar 0 a 9: ativo, slot, ID, palavra e primeiro LBA.
- * Pastas 0 a 7: ativo e palavra. A raiz guarda 0 e a tela desenha RAIZ.
- * A opcao 1 usa o ID. O LBA e 1 + 3×lugar.
- * ---------------------------------------------------------------- */
-
 int cat_on[10];
 int cat_slot[10];
 int cat_id[10];
